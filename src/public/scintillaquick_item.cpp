@@ -441,15 +441,6 @@ bool starts_with_printable_character(const QString& text)
     return first.isPrint();
 }
 
-int total_margin_width(const ScintillaQuick_item* item)
-{
-    int total = 0;
-    for (int margin = 0; margin < k_margin_count; ++margin) {
-        total += static_cast<int>(item->send(SCI_GETMARGINWIDTHN, margin));
-    }
-    return total;
-}
-
 Gutter_band margin_background_for(const ViewStyle& view_style, int margin, QRectF rect, int pattern_phase)
 {
     const MarginStyle& margin_style = view_style.ms[margin];
