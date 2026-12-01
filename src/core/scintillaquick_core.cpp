@@ -350,7 +350,6 @@ ScintillaQuick_core::ScintillaQuick_core(::ScintillaQuick_item* parent)
     m_v_page(0),
     m_h_page(0),
     m_have_mouse_capture(false),
-    m_drag_was_dropped(false),
     m_rectangular_selection_modifier(SCMOD_ALT)
 {
     wMain = static_cast<QQuickItem*>(m_owner); // Scintilla wMain stores the platform window handle.
