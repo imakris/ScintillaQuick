@@ -217,11 +217,9 @@ public:
             // Exact styled bytes and this generation's immutable configuration
             // determine the transparent strip. Charge both pixels and retained
             // input, with a minimum cost bounding the number of small entries.
-            if (!strip.isNull()) {
-                const int cost = (int)std::max<qsizetype>(k_strip_cache_minimum_cost,
-                    strip.sizeInBytes() + source.styled_bytes.capacity() + sizeof(QImage) + 128);
-                m_strips.insert(source.styled_bytes, new QImage(strip), cost);
-            }
+            const int cost = (int)std::max<qsizetype>(k_strip_cache_minimum_cost,
+                strip.sizeInBytes() + source.styled_bytes.capacity() + sizeof(QImage) + 128);
+            m_strips.insert(source.styled_bytes, new QImage(strip), cost);
         }
     }
 

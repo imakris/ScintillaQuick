@@ -254,7 +254,6 @@ private:
     bool m_tracked_scroll_width_dirty = false;
 
     bool m_have_mouse_capture;
-    bool m_drag_was_dropped;
     int  m_rectangular_selection_modifier;
 
     friend class ::ScintillaQuick_item;
