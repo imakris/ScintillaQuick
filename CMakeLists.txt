@@ -290,10 +290,12 @@ if(SCINTILLAQUICK_BUILD_BROWSER_DEMO)
         target_compile_definitions(scintillaquick_browser_editor PRIVATE
             SCINTILLAQUICK_DEMO_SYNTAX=1)
     endif()
-    # One regular face is enough for the demo. Desktop tests retain their full
-    # font fixtures; consumers remain free to provide their own fonts.
+    # Match Logonomic's code and UI fonts. These resources belong only to the
+    # standalone demo; consumers remain free to provide their own fonts.
     qt_add_resources(scintillaquick_browser_editor demo_font
-        PREFIX "/" FILES fonts/Cousine/Cousine-Regular.ttf)
+        PREFIX "/" FILES
+            fonts/Logonomic/UbuntuSansMonoDerivativeVnm-Regular.ttf
+            fonts/Logonomic/RobotoCondensed-Regular.ttf)
     if(EMSCRIPTEN)
         # These text-only examples do not decode images. Keep application
         # plugin selection out of the embeddable component target.

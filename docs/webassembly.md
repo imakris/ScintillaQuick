@@ -98,9 +98,40 @@ web form is better suited to HTTP Brotli compression and browser caching.
 The demo opens UTF-8 files through a browser file picker and saves through a
 download. It does not read arbitrary host paths or persist documents across a
 reload. Line endings and the final-newline state are preserved by the editor's
-file round trip. One Cousine regular font is embedded. The font control lists
+file round trip. Logonomic's Ubuntu Sans Mono derivative vnm and Roboto Condensed
+Regular fonts are embedded. The font control lists
 available Qt fonts; **Load font** adds a local TTF/OTF with
 `QFontDatabase::addApplicationFontFromData` for additional script coverage.
+
+### Logonomic appearance
+
+The normal source editor uses Ubuntu Sans Mono derivative vnm at **13 pixels**;
+Find/Replace and the surrounding HTML controls use Roboto Condensed at **14
+pixels**. The font-size control uses pixels. The HTML `FontFace` is loaded from
+the same embedded Qt resource, so offline and HTTP packages need no separate
+font request or duplicate font payload. Exact font bytes, hashes and licenses
+are recorded in [fonts/Logonomic](../fonts/Logonomic/README.md).
+
+The dark editor background is `#1f1f1f`, foreground `#e6e6e6`, gutter
+`#252526` and line numbers `#8a8a8a`. Selection and caret-line backgrounds use
+the same `QColor::lighter(170)` and `lighter(132)` calculations as Logonomic.
+Both folding-margin colors and all seven folder-marker colors are explicitly
+themed, avoiding Scintilla's light default stripe and black/white marker boxes.
+The shell and Find panel use the corresponding Framework dark/light tokens.
+The shared syntax helper already supplies Logonomic's token colors and is
+unchanged.
+
+Reference source snapshots:
+
+- [Logonomic](https://github.com/Varinomics/logonomic/tree/0c2954ff5ca33621700c8799ce05dc15692bcd19).
+- Framework [editor palette](https://github.com/Varinomics/vnm_framework/blob/3463531ee246898a4f50b366afb617fe1265c7f7/cpp/text/vnm_text_editor_palette.h),
+  [font and editor state](https://github.com/Varinomics/vnm_framework/blob/3463531ee246898a4f50b366afb617fe1265c7f7/cpp/text/vnm_text_document_item.cpp),
+  [UI theme](https://github.com/Varinomics/vnm_framework/blob/3463531ee246898a4f50b366afb617fe1265c7f7/qml/theme/VNM_Globals.qml)
+  and [Find panel bindings](https://github.com/Varinomics/vnm_framework/blob/3463531ee246898a4f50b366afb617fe1265c7f7/qml/text/VNM_TextDocumentPanel.qml).
+
+The startup examples use characters covered by the bundled font. CJK is not
+bundled; load an appropriate local font for it. The Unicode content and
+composition tests still exercise Japanese characters and emoji.
 
 ### Minimal editor and core-only comparison
 
@@ -276,9 +307,8 @@ standalone file sizes to estimate that combined application.
   and separately asserts the Paste button; full Chrome must pass both shortcuts.
 - Unicode byte preservation does not imply every script is present in the
   embedded font. Load an appropriate font for scripts outside its coverage.
-  The font-switching run records a distance-field glyph warning for a sample
-  character; complete fallback/complex-script rendering is not established by
-  the successful UTF-8 content and font-loading checks.
+  Complete fallback/complex-script rendering is not established by the
+  successful UTF-8 content and font-loading checks.
 - Browser composition events use the existing Qt input-method path. A desktop
   OS IME's candidate window and keyboard layouts still require manual testing
   on the intended platforms. CDP composition updates, commit and undo are tested.

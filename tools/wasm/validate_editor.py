@@ -60,6 +60,16 @@ def validate(args):
 
         try:
             assert command("state")["component"] == "ScintillaQuick C++ / Qt Quick"
+            presentation = command("presentation")
+            default_family = presentation["fontFamily"]
+            assert default_family == "Ubuntu Sans Mono derivative vnm", presentation
+            assert presentation["resolvedFontFamily"] == default_family, presentation
+            assert presentation["resolvedFontPixelSize"] == 13, presentation
+            assert presentation["findFontFamily"] == "Roboto Condensed", presentation
+            assert presentation["findFontPixelSize"] == 14, presentation
+            assert page.evaluate("document.fonts.check('14px \"Logonomic UI\"')")
+            assert "Logonomic UI" in page.locator("body").evaluate("node => getComputedStyle(node).fontFamily")
+            checked("Logonomic fonts resolve in the editor, Find panel and HTML controls", presentation)
             for index, lexer in enumerate(["cpp", "python", "json", "cmake", "rust", "null"]):
                 page.locator("#sample").select_option(index=index)
                 frames()
@@ -211,10 +221,12 @@ def validate(args):
             frames()
             assert not command("state")["dark"]
             page.screenshot(path=str(args.output / "editor-light.png"))
+            default_line_height = command("point", position=10)["lineHeight"]
             page.locator("#size").select_option("18")
             point = command("point", position=10)
-            assert point["lineHeight"] > 20, point
-            page.locator("#size").select_option("12")
+            assert point["lineHeight"] > default_line_height, point
+            assert command("presentation")["resolvedFontPixelSize"] == 18
+            page.locator("#size").select_option("13")
             page.locator("#theme").click()
             page.set_viewport_size({"width": 960, "height": 700})
             frames()
@@ -223,20 +235,20 @@ def validate(args):
             frames()
             checked("light/dark themes, font size and responsive window resizing")
 
-            font_file = Path(__file__).resolve().parents[2] / "fonts/CascadiaCode/CascadiaCode-Regular.ttf"
+            font_file = Path(__file__).resolve().parents[2] / "fonts/Cousine/Cousine-Regular.ttf"
             page.locator("#fontfile").set_input_files(font_file)
-            page.wait_for_function("document.getElementById('font').value.includes('Cascadia')")
+            page.wait_for_function("document.getElementById('font').value === 'Cousine'")
             assert page.locator("#font").input_value() in command("fonts")["fonts"]
             page.keyboard.press("Control+End")
             page.keyboard.type("X")
             assert text() == source + "X"
             page.keyboard.press("Control+z")
             assert text() == source
-            page.locator("#font").select_option("Cousine")
+            page.locator("#font").select_option(default_family)
             frames()
             checked("local TrueType font loading, font selection and keyboard focus after HTML controls")
 
-            command("sample", index=0)
+            page.locator("#sample").select_option(index=0)
             frames()
             before = command("point", position=len(text().encode("utf-8")))
             page.locator("#fold").click()
@@ -283,7 +295,7 @@ def validate(args):
             timings["method"] = "Playwright keyboard IPC plus two animation frames; not physical display latency"
             result["performance"] = timings
             checked("20,000-line document edits and renders", timings)
-            command("sample", index=0)
+            page.locator("#sample").select_option(index=0)
             frames()
             page.screenshot(path=str(args.output / "editor-dark.png"))
 

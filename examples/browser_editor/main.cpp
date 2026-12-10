@@ -8,6 +8,8 @@
 #include "scintillaquick_window_binding.h"
 
 #include <QFontDatabase>
+#include <QFontInfo>
+#include <QFile>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QInputMethod>
@@ -27,20 +29,46 @@ namespace {
 ScintillaQuick_item* editor = nullptr;
 QString filename = QStringLiteral("hello.cpp");
 bool dark = true;
+QString mono_family;
+QString ui_family;
+constexpr int editor_pixel_size = 13;
+constexpr int ui_pixel_size = 14;
+constexpr auto mono_font_resource = ":/fonts/Logonomic/UbuntuSansMonoDerivativeVnm-Regular.ttf";
+constexpr auto ui_font_resource = ":/fonts/Logonomic/RobotoCondensed-Regular.ttf";
+
+QFont pixel_font(const QString& family, int pixels, bool monospace = false)
+{
+    QFont font(family);
+    font.setPixelSize(pixels);
+    if (monospace) {
+        font.setStyleHint(QFont::Monospace, QFont::PreferMatch);
+        font.setStyleStrategy(QFont::PreferQuality);
+        font.setHintingPreference(QFont::PreferFullHinting);
+    }
+    return font;
+}
+
+QString register_font(const char* resource)
+{
+    const int id = QFontDatabase::addApplicationFont(QString::fromLatin1(resource));
+    const auto families = QFontDatabase::applicationFontFamilies(id);
+    if (id < 0 || families.isEmpty()) qFatal("Cannot load the demo font: %s", resource);
+    return families.first();
+}
 
 const QStringList names = {"hello.cpp", "hello.py", "settings.json", "CMakeLists.txt",
                           "hello.rs", "notes.txt"};
 const QStringList samples = {
-    QString::fromUtf8("// Unicode source: café, Ελληνικά, 日本語, 😀\n#include <iostream>\n\n"
+    QString::fromUtf8("// Unicode source: café, Ελληνικά\n#include <iostream>\n\n"
         "int main() {\n    const auto message = \"Hello from ScintillaQuick\";\n"
         "    for (int i = 0; i < 3; ++i) {\n        std::cout << message << '\\n';\n    }\n"
         "    return 0;\n}\n"),
-    QString::fromUtf8("# Python: café, Ελληνικά, 日本語, 😀\nfrom pathlib import Path\n\n"
+    QString::fromUtf8("# Python: café, Ελληνικά\nfrom pathlib import Path\n\n"
         "def greet(name: str) -> str:\n    return f\"Hello, {name}!\"\n\n"
         "for name in [\"ScintillaQuick\", \"browser\"]:\n    print(greet(name))\n"),
     QString::fromUtf8("{\n  \"editor\": \"ScintillaQuick\",\n  \"nativeEngine\": true,\n"
         "  \"languages\": [\"C++\", \"Python\", \"JSON\", \"CMake\", \"Rust\"],\n"
-        "  \"unicode\": \"café Ελληνικά 日本語 😀\",\n  \"version\": 1\n}\n"),
+        "  \"unicode\": \"café Ελληνικά\",\n  \"version\": 1\n}\n"),
     QStringLiteral("# One common C++ component on desktop and browser\ncmake_minimum_required(VERSION 3.24)\n"
         "project(Example LANGUAGES CXX)\nfind_package(ScintillaQuick CONFIG REQUIRED)\n"
         "qt_add_executable(example main.cpp)\ntarget_link_libraries(example PRIVATE ScintillaQuick::ScintillaQuick)\n"),
@@ -48,32 +76,44 @@ const QStringList samples = {
         "    for name in names {\n        println!(\"Hello, {}!\", name);\n    }\n}\n"),
     QString::fromUtf8("Plain text keeps working without a lexer.\n\n"
         "Try typing, selecting, undoing, scrolling, and the find/replace panel.\n"
-        "Unicode: café — Ελληνικά — 日本語 — 😀\n")
+        "Unicode: café — Ελληνικά\n"
+        "Load a local font for scripts outside the bundled font's coverage.\n")
 };
 
 void apply_presentation()
 {
-    const QColor foreground(dark ? "#e2e8f0" : "#172b4d");
-    const QColor background(dark ? "#141b29" : "#ffffff");
-    const QColor gutter(dark ? "#1c2638" : "#edf2f7");
+    // Match Logonomic's normal source editor and its framework UI tokens.
+    // The source references and exact font provenance are in docs/webassembly.md.
+    const QColor foreground(dark ? "#e6e6e6" : "#202020");
+    const QColor background(dark ? "#1f1f1f" : "#ffffff");
+    const QColor gutter(dark ? "#252526" : "#f0f0f0");
+    const QColor gutter_foreground(dark ? "#8a8a8a" : "#606060");
+    const QColor selection = dark ? background.lighter(170) : background.darker(124);
     editor->send(SCI_STYLESETFORE, STYLE_DEFAULT, scintillaquick::rgb_from_color(foreground));
     editor->send(SCI_STYLESETBACK, STYLE_DEFAULT, scintillaquick::rgb_from_color(background));
     editor->send(SCI_STYLECLEARALL);
     editor->send(SCI_STYLESETFORE, STYLE_LINENUMBER,
-        scintillaquick::rgb_from_color(QColor(dark ? "#8798b3" : "#596b84")));
+        scintillaquick::rgb_from_color(gutter_foreground));
     editor->send(SCI_STYLESETBACK, STYLE_LINENUMBER, scintillaquick::rgb_from_color(gutter));
     editor->send(SCI_SETCARETFORE, scintillaquick::rgb_from_color(foreground));
     editor->send(SCI_SETCARETLINEVISIBLE, 1);
+    editor->send(SCI_SETCARETLINEVISIBLEALWAYS, 1);
     editor->send(SCI_SETCARETLINEBACK,
-        scintillaquick::rgb_from_color(QColor(dark ? "#202c42" : "#f1f6fc")));
-    editor->send(SCI_SETSELBACK, 1,
-        scintillaquick::rgb_from_color(QColor(dark ? "#36577e" : "#bdd8f5")));
+        scintillaquick::rgb_from_color(dark ? background.lighter(132) : background.darker(116)));
+    editor->send(SCI_SETSELBACK, 1, scintillaquick::rgb_from_color(selection));
+    editor->send(SCI_SETSELFORE, 1, scintillaquick::rgb_from_color(foreground));
+    editor->send(SCI_SETWHITESPACEFORE, 1, scintillaquick::rgb_from_color(gutter_foreground));
+    editor->send(SCI_SETWHITESPACEBACK, 1, scintillaquick::rgb_from_color(background));
     editor->send(SCI_SETMARGINTYPEN, 0, SC_MARGIN_NUMBER);
     editor->send(SCI_SETMARGINWIDTHN, 0, 62);
     editor->send(SCI_SETMARGINTYPEN, 1, SC_MARGIN_SYMBOL);
     editor->send(SCI_SETMARGINMASKN, 1, SC_MASK_FOLDERS);
     editor->send(SCI_SETMARGINSENSITIVEN, 1, 1);
     editor->send(SCI_SETMARGINWIDTHN, 1, 16);
+    // Both colors must be set: Scintilla otherwise paints the folding strip
+    // with its platform-default light checkerboard even in a dark editor.
+    editor->send(SCI_SETFOLDMARGINCOLOUR, 1, scintillaquick::rgb_from_color(gutter));
+    editor->send(SCI_SETFOLDMARGINHICOLOUR, 1, scintillaquick::rgb_from_color(gutter));
     editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDER, SC_MARK_BOXPLUS);
     editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDEROPEN, SC_MARK_BOXMINUS);
     editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDERSUB, SC_MARK_VLINE);
@@ -81,13 +121,24 @@ void apply_presentation()
     editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDEREND, SC_MARK_BOXPLUSCONNECTED);
     editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDEROPENMID, SC_MARK_BOXMINUSCONNECTED);
     editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDERMIDTAIL, SC_MARK_TCORNER);
+    for (int marker = SC_MARKNUM_FOLDEREND; marker <= SC_MARKNUM_FOLDEROPEN; ++marker) {
+        // For box markers, fore is the fill and back draws the outline/glyph.
+        editor->send(SCI_MARKERSETFORE, marker, scintillaquick::rgb_from_color(gutter));
+        editor->send(SCI_MARKERSETBACK, marker, scintillaquick::rgb_from_color(gutter_foreground));
+        editor->send(SCI_MARKERSETBACKSELECTED, marker, scintillaquick::rgb_from_color(foreground));
+    }
     editor->send(SCI_SETAUTOMATICFOLD, SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CLICK | SC_AUTOMATICFOLD_CHANGE);
-    editor->setFindPanelFont(QFont(QStringLiteral("Cousine"), 11));
-    editor->setFindPanelBackgroundColor(gutter);
-    editor->setFindPanelForegroundColor(foreground);
-    editor->setFindPanelFieldBackgroundColor(background);
-    editor->setFindPanelFieldForegroundColor(foreground);
-    editor->setFindPanelSelectionBackgroundColor(QColor("#36577e"));
+    const QColor ui_foreground(dark ? "#e6e6e6" : "#000000");
+    editor->setFindPanelFont(pixel_font(ui_family, ui_pixel_size));
+    editor->setFindPanelBackgroundColor(QColor(dark ? "#292929" : "#bdc0c3"));
+    editor->setFindPanelForegroundColor(ui_foreground);
+    editor->setFindPanelFieldBackgroundColor(QColor(dark ? "#202020" : "#e1e7ea"));
+    editor->setFindPanelFieldForegroundColor(ui_foreground);
+    editor->setFindPanelBorderColor(dark ? QColor("#353535").lighter(120) : QColor("#dadada").darker(105));
+    editor->setFindPanelButtonHoverColor(QColor(dark ? "#505050" : "#dadaef"));
+    editor->setFindPanelDisabledForegroundColor(QColor(dark ? "#858585" : "#808080"));
+    editor->setFindPanelSelectionBackgroundColor(QColor(dark ? "#707070" : "#6a7fad"));
+    editor->setFindPanelSelectionForegroundColor(QColor(dark ? "#e6e6e6" : "#ffffff"));
 #ifdef SCINTILLAQUICK_DEMO_SYNTAX
     scintillaquick::configure_default_syntax(*editor, filename, dark);
     editor->send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>("fold"), reinterpret_cast<sptr_t>("1"));
@@ -96,6 +147,7 @@ void apply_presentation()
 
 QJsonObject state(bool include_text = false)
 {
+    const QFont font = editor->property("font").value<QFont>();
     QJsonObject result {
         {"component", "ScintillaQuick C++ / Qt Quick"}, {"filename", filename},
         {"bytes", static_cast<int>(editor->send(SCI_GETLENGTH))},
@@ -111,7 +163,7 @@ QJsonObject state(bool include_text = false)
         {"width", editor->width()}, {"height", editor->height()},
         {"verticalMax", editor->vertical_scroll_max()},
         {"horizontalMax", editor->horizontal_scroll_max()},
-        {"dark", dark}
+        {"dark", dark}, {"fontFamily", font.family()}, {"fontPixelSize", font.pixelSize()}
     };
 #ifdef SCINTILLAQUICK_DEMO_SYNTAX
     result["syntax"] = true;
@@ -167,8 +219,8 @@ std::string command(const std::string& json)
         dark = input.value("dark").toBool();
         apply_presentation();
     } else if (action == "font") {
-        editor->setProperty("font", QFont(input.value("family").toString("Cousine"),
-            std::clamp(input.value("size").toInt(12), 8, 32)));
+        editor->setProperty("font", pixel_font(input.value("family").toString(mono_family),
+            std::clamp(input.value("size").toInt(editor_pixel_size), 8, 32), true));
         apply_presentation();
     } else if (action == "wrap") {
         editor->send(SCI_SETWRAPMODE, input.value("enabled").toBool() ? SC_WRAP_WORD : SC_WRAP_NONE);
@@ -198,13 +250,30 @@ std::string command(const std::string& json)
         editor->send(SCI_SETSAVEPOINT);
     } else if (action == "fonts") {
         extra["fonts"] = QJsonArray::fromStringList(QFontDatabase::families());
+    } else if (action == "presentation") {
+        const QFontInfo source_font(editor->property("font").value<QFont>());
+        const QFontInfo find_font(editor->findPanelFont());
+        extra["resolvedFontFamily"] = source_font.family();
+        extra["resolvedFontPixelSize"] = source_font.pixelSize();
+        extra["findFontFamily"] = find_font.family();
+        extra["findFontPixelSize"] = find_font.pixelSize();
+    } else if (action == "uiFont") {
+        // Reuse the embedded Qt font for HTML controls; no second font asset
+        // or network request is needed by either packaging mode.
+        QFile font(QString::fromLatin1(ui_font_resource));
+        if (!font.open(QIODevice::ReadOnly)) extra["error"] = "Could not read the UI font";
+        else {
+            extra["family"] = ui_family;
+            extra["data"] = QString::fromLatin1(font.readAll().toBase64());
+        }
     } else if (action == "loadFont") {
         const auto bytes = QByteArray::fromBase64(input.value("data").toString().toLatin1());
         const int id = QFontDatabase::addApplicationFontFromData(bytes);
         const auto families = QFontDatabase::applicationFontFamilies(id);
         if (id < 0 || families.isEmpty()) extra["error"] = "Could not load this font";
         else {
-            editor->setProperty("font", QFont(families.first(), input.value("size").toInt(12)));
+            editor->setProperty("font", pixel_font(families.first(),
+                std::clamp(input.value("size").toInt(editor_pixel_size), 8, 32), true));
             apply_presentation();
             extra["family"] = families.first();
             extra["fonts"] = QJsonArray::fromStringList(QFontDatabase::families());
@@ -259,16 +328,17 @@ EMSCRIPTEN_BINDINGS(scintillaquick_browser_demo) {
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
-    if (QFontDatabase::addApplicationFont(":/fonts/Cousine/Cousine-Regular.ttf") < 0)
-        qFatal("Cannot load the demo font");
+    mono_family = register_font(mono_font_resource);
+    ui_family = register_font(ui_font_resource);
+    app.setFont(pixel_font(ui_family, ui_pixel_size));
     QQuickWindow window;
     window.setTitle(QStringLiteral("ScintillaQuick Browser Editor"));
     window.resize(1100, 720);
-    window.setColor(QColor("#141b29"));
+    window.setColor(QColor("#1f1f1f"));
     ScintillaQuick_item item;
     editor = &item;
     scintillaquick::examples::bind_item_to_window(item, window);
-    item.setProperty("font", QFont(QStringLiteral("Cousine"), 12));
+    item.setProperty("font", pixel_font(mono_family, editor_pixel_size, true));
     item.send(SCI_SETCODEPAGE, SC_CP_UTF8);
     item.send(SCI_SETTABWIDTH, 4);
     item.send(SCI_SETINDENT, 4);

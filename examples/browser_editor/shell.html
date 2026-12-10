@@ -6,38 +6,41 @@
 <title>@TITLE@</title>
 <link rel="icon" href="data:,">
 <style>
-:root { color-scheme:dark; font:14px system-ui,sans-serif; background:#101725; color:#e2e8f0 }
+:root { color-scheme:dark; font:14px "Logonomic UI","Arial Narrow",sans-serif; background:#181818; color:#e6e6e6;
+    --window:#181818; --panel:#202020; --panel-alt:#292929; --editor:#1f1f1f; --text:#e6e6e6; --strong:#e6e6e6;
+    --control:#2c2c2c; --border:#404040; --hover:#505050; --pressed:#434343; --accent:#8094b0; --disabled:#858585 }
 * { box-sizing:border-box }
 body { margin:0; height:100vh; display:flex; flex-direction:column; overflow:hidden }
-header { padding:14px 20px 11px; border-bottom:1px solid #344057; background:#1b2639 }
+header { padding:14px 20px 11px; border-bottom:1px solid var(--border); background:var(--panel); color:var(--strong) }
 h1 { margin:0 0 4px; font-size:19px; font-weight:650; letter-spacing:.2px }
-header p { margin:0; color:#b9c9df; font-size:12px }
-nav { display:flex; flex-wrap:wrap; gap:7px; align-items:center; padding:10px 16px; background:#172134 }
-button,select,input { font:inherit; border:1px solid #43536e; border-radius:5px; background:#25344b; color:inherit; padding:6px 9px }
-button { cursor:pointer } button:hover { background:#344c6d } button:disabled { opacity:.45; cursor:default }
-button:focus-visible,select:focus-visible { outline:2px solid #7dbaff }
+header p { margin:0; color:var(--text); font-size:14px }
+.subtitle { font-weight:400; color:var(--accent) }
+nav { display:flex; flex-wrap:wrap; gap:7px; align-items:center; padding:10px 16px; background:var(--panel-alt); color:var(--strong) }
+button,select,input { font:inherit; border:1px solid var(--border); border-radius:4px; background:var(--control); color:inherit; padding:6px 9px; accent-color:var(--accent) }
+button { cursor:pointer } button:hover { background:var(--hover) } button:active { background:var(--pressed) }
+button:disabled { color:var(--disabled); cursor:default }
+button:focus-visible,select:focus-visible { outline:2px solid var(--accent) }
 label { display:flex; align-items:center; gap:6px }
 input[type=range] { width:110px; padding:0 }
-#workspace { position:relative; flex:1; min-height:0; display:grid; grid-template-columns:1fr 16px; grid-template-rows:1fr 16px; background:#141b29 }
+#workspace { position:relative; flex:1; min-height:0; display:grid; grid-template-columns:1fr 16px; grid-template-rows:1fr 16px; background:var(--editor) }
 #screen { min-width:0; min-height:0; position:relative; overflow:hidden }
 #vscroll { width:16px; height:100%; margin:0; padding:0; writing-mode:vertical-lr; direction:ltr }
 #hscroll { width:100%; height:16px; margin:0; padding:0; grid-row:2 }
-footer { display:flex; flex-wrap:wrap; gap:16px; padding:8px 18px; color:#b9c9df; background:#1b2639; font-size:12px }
-#status { position:absolute; inset:0; display:grid; place-items:center; z-index:10; background:#141b29 }
+footer { display:flex; flex-wrap:wrap; gap:16px; padding:8px 18px; color:var(--text); background:var(--panel); font-size:14px }
+#status { position:absolute; inset:0; display:grid; place-items:center; z-index:10; background:var(--editor) }
 #status[hidden] { display:none }
 #file { display:none }
+#font { max-width:210px }
 .grow { flex:1 }
 details { position:relative } details[open] { max-height:30vh; overflow:auto }
 summary { cursor:pointer } pre { white-space:pre-wrap }
-body.light { color-scheme:light; background:#fff; color:#172b4d }
-body.light header,body.light footer { background:#e9f0f9; color:#334b6b }
-body.light header p { color:#435f84 }
-body.light nav { background:#f3f6fb }
-body.light button,body.light select { background:#fff; border-color:#aabbd2 }
+body.light { color-scheme:light; background:#e1e7ea; color:#6d6f72;
+    --window:#e1e7ea; --panel:#e1e7ea; --panel-alt:#bdc0c3; --editor:#ffffff; --text:#6d6f72; --strong:#000000;
+    --control:#cbd3d6; --border:#d0d0d0; --hover:#dadaef; --pressed:#babfcf; --accent:#638ceb; --disabled:#808080 }
 </style>
 </head>
 <body>
-<header><h1>ScintillaQuick <span style="font-weight:400;color:#7dbaff">/ browser editor</span></h1>
+<header><h1>ScintillaQuick <span class="subtitle">/ browser editor</span></h1>
 <p>Open a file or choose an example. Edit, search, and save it locally.</p></header>
 <nav aria-label="Editor controls">
 <label>Example <select id="sample"><option>C / C++</option><option>Python</option><option>JSON</option><option>CMake</option><option>Rust</option><option>Plain text</option></select></label>
@@ -47,15 +50,15 @@ body.light button,body.light select { background:#fff; border-color:#aabbd2 }
 <button id="undo">Undo</button><button id="redo">Redo</button>
 <button id="copy">Copy</button><button id="cut">Cut</button><button id="paste">Paste</button>
 <button id="find">Find / replace</button><button id="theme">Light theme</button>
-<label>Font <select id="font"><option value="Cousine">Cousine</option><option value="DejaVu Sans Mono">Qt monospace</option></select></label>
+<label>Font <select id="font"><option>Ubuntu Sans Mono derivative vnm</option></select></label>
 <button id="openfont">Load font…</button><input id="fontfile" type="file" accept=".ttf,.otf" hidden>
-<label>Size <select id="size"><option>10</option><option selected>12</option><option>14</option><option>18</option><option>24</option></select></label>
+<label>Size (px) <select id="size"><option>10</option><option>12</option><option selected>13</option><option>14</option><option>18</option><option>24</option></select></label>
 <label><input id="wrap" type="checkbox">Wrap</label><button id="fold">Fold</button><button id="unfold">Unfold</button>
 </nav>
 <main id="workspace"><div id="screen"></div><input id="vscroll" type="range" min="0" max="0" value="0" aria-label="Vertical scroll">
 <input id="hscroll" type="range" min="0" max="0" value="0" aria-label="Horizontal scroll"><div id="status" role="status">Loading editor…</div></main>
 <footer><span id="document">Starting…</span><span id="message" role="status">Ctrl+F find · Ctrl+H replace · Ctrl+Z undo · Ctrl+Y redo</span>
-<details><summary>About / licenses</summary><p>The editing surface is the native C++ ScintillaQuick component, rendered by Qt Quick with Lexilla syntax highlighting. Browser controls only open files, call the public editor API, and download UTF-8 text. Files stay on this device. The included Cousine font covers Latin, Greek, and Cyrillic. Load a local TTF or OTF font for other scripts.</p><pre>@NOTICES@</pre></details></footer>
+<details><summary>About / licenses</summary><p>Ubuntu Sans Mono derivative vnm and Roboto Condensed match Logonomic's code and interface fonts. Load a local TTF or OTF for scripts outside the bundled fonts' coverage, including CJK. Files stay on this device. The editor uses ScintillaQuick and Lexilla.</p><pre>@NOTICES@</pre></details></footer>
 <noscript>Enable JavaScript to run this editor.</noscript>
 @BOOTSTRAP@
 <script>
@@ -82,9 +85,13 @@ async function start() {
     try {
         module = await loadQtDemo({screen:$('screen'),status:$('status')});
         window.editorDemo = {command};
-        command({action:'state'});
+        const uiFont = command({action:'uiFont'});
+        const face = new FontFace('Logonomic UI',`url(data:font/ttf;base64,${uiFont.data})`);
+        document.fonts.add(await face.load());
         const fonts = command({action:'fonts'}).fonts;
-        $('font').replaceChildren(...fonts.map(name => new Option(name,name,name==='Cousine',name==='Cousine')));
+        const selectedFont = current.fontFamily;
+        $('font').replaceChildren(...fonts.map(name => new Option(name,name,name===selectedFont,name===selectedFont)));
+        $('size').value = String(current.fontPixelSize);
         $('openfont').onclick = () => $('fontfile').click();
         $('fontfile').onchange = async () => {
             try {
