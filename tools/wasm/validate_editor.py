@@ -208,6 +208,23 @@ def validate(args):
             assert text() == "alpha beta alpha\n"
             checked("native find panel, replacement contents and grouped replacement undo")
 
+            load("alpha beta alpha\n")
+            page.keyboard.press("Control+h")
+            page.keyboard.press("Control+a")
+            page.keyboard.type("alpha")
+            page.keyboard.press("Enter")
+            frames()
+            # No frame or delay between keys. The browser must never move
+            # focus to a sibling button before Qt gets the next key.
+            page.keyboard.press("Tab")
+            page.keyboard.press("Enter")
+            page.keyboard.press("Escape")
+            frames()
+            assert not command("state")["findVisible"] and text() == "Ω beta alpha\n"
+            page.keyboard.press("Control+z")
+            assert text() == "alpha beta alpha\n"
+            checked("immediate Tab, Enter and Escape replace once and keep keyboard focus")
+
             for replace in (False, True):
                 load("alpha beta gamma\n")
                 page.keyboard.press("Control+h")

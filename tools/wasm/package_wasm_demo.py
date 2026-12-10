@@ -56,7 +56,14 @@ async function loadEmbeddedScript(id) {
     entry = json.dumps(app_name + '_entry')
     # Both text demos use the same Qt platform input window. Keep the browser
     # event bridge opt-in so non-editor applications keep Qt's file handling.
-    return scripts + '<script>\n' + helpers + '''function connectQtTextPaste(screen) {
+    return scripts + '<script>\n' + helpers + '''function connectQtTextInput(screen) {
+    // Qt owns indentation and focus changes between Find and Replace fields.
+    // Prevent a second, browser-driven traversal without consuming the key.
+    screen.addEventListener('keydown', event => {
+        if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey &&
+            !event.isComposing && event.composedPath()[0]?.matches?.('input.qt-window-input-element'))
+            event.preventDefault();
+    }, true);
     screen.addEventListener('paste', event => {
         // An image-only paste can otherwise become a temporary file URL.
         if (event.clipboardData && !event.clipboardData.getData('text/plain')) {
@@ -92,7 +99,7 @@ async function loadEmbeddedScript(id) {
                 }}
             }}
         }});
-        if (options.textInput) connectQtTextPaste(screen);
+        if (options.textInput) connectQtTextInput(screen);
         if (options.onLoaded) options.onLoaded(window.qtApplication);
         return window.qtApplication;
     }} catch (error) {{

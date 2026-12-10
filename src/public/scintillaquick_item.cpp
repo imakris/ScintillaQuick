@@ -1426,22 +1426,7 @@ bool ScintillaQuick_item::event(QEvent* event)
     return with_property_batch([&] {
         if (event->type() == QEvent::KeyPress) {
             // Circumvent the tab focus convention.
-            auto* key = static_cast<QKeyEvent*>(event);
-            keyPressEvent(key);
-#ifdef Q_OS_WASM
-            // The browser can move DOM focus after Qt consumes Tab (indent
-            // or switch Find fields). Restore Qt's text input once traversal
-            // completes, only if the same editor still owns keyboard focus.
-            if (key->isAccepted() && (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)) {
-                if (auto* target = qobject_cast<ScintillaQuick_item*>(QGuiApplication::focusObject())) {
-                    QTimer::singleShot(0, target, [target] {
-                        if (QGuiApplication::focusObject() == target) {
-                            QGuiApplication::inputMethod()->show();
-                        }
-                    });
-                }
-            }
-#endif
+            keyPressEvent(static_cast<QKeyEvent*>(event));
             return event->isAccepted();
         }
         return QQuickItem::event(event);
