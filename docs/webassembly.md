@@ -54,6 +54,16 @@ the same horizontal control as Logonomic from a Framework checkout, add
 `-DSCINTILLAQUICK_BROWSER_SCROLLBAR_QML="$FRAMEWORK/qml/text/EditorScrollBar.qml"`
 at configure time. The file is embedded as a Qt resource.
 
+For a host with additional native lexers, set
+`SCINTILLAQUICK_BROWSER_TEXT_PROVIDER` to its CMake source directory. The
+directory provides the `BrowserText` target and a `browser_text.h` header.
+`browser_text::editor_base_palette(bool dark)` supplies QColor members
+`foreground`, `background`, `margin_foreground` and `margin_background`.
+`browser_text::configure_document_syntax(item, filename, dark)` applies
+the host's normal syntax policy to the native editor. This opt-in hook needs
+the Syntax companion. A standalone checkout builds without a host, and the
+installed component and its dependencies are unchanged.
+
 The matching raw-CMake configuration uses:
 
 ```sh
@@ -102,9 +112,11 @@ passes the resulting `wasmBinary` to Qt's loader. The HTML has Base64 overhead;
 its size is reported separately from compressed deployment files. The ordinary
 web form is better suited to HTTP Brotli compression and browser caching.
 
-The demo opens UTF-8 files through a browser file picker and saves through a
-download. It does not read arbitrary host paths or persist documents across a
-reload. Line endings and the final-newline state are preserved by the editor's
+The demo opens UTF-8 files through a browser file picker. **Download** and
+**Ctrl+S** export a copy. Browsers can block or cancel a download, so the
+document stays modified and replacement still needs confirmation. The demo
+does not persist documents across a reload. Line endings and the final-newline
+state are preserved by the editor's
 file round trip. Logonomic's Ubuntu Sans Mono derivative vnm and Roboto Condensed
 Regular fonts are embedded. The font control lists
 available Qt fonts; **Load font** adds a local TTF/OTF with
@@ -155,6 +167,13 @@ Click the minus or plus beside a fold header to collapse or reopen it.
 Scintilla handles automatic clicks internally. The shared Qt Quick item
 refreshes both the cached rows and the markers after that click. The preview
 also tracks scroll range changes when the first visible row stays fixed.
+
+The line-number margin uses the component's automatic measurement. Double-click
+a word to highlight whole-word occurrences in the source and preview, including
+in compact mode. Escape clears the highlights. Right-click in the text for
+Scintilla's context commands. The Qt menu receives its labels, enabled states
+and command IDs directly from the editor. Text and save-point signals refresh
+the HTML status and undo controls once per frame when needed.
 
 ### Minimal editor and core-only comparison
 
@@ -323,12 +342,15 @@ standalone file sizes to estimate that combined application.
 ## Remaining platform differences
 
 - Browser clipboard access depends on browser permission and user gestures.
-  The demo's Paste button reads the browser clipboard and invokes native
-  `SCI_PASTE`, retaining selection, line-ending conversion and undo behavior.
-  Qt 6.12.1 selects different native paste handlers in full Chrome and Chrome's
-  lightweight headless shell: the latter omits `window.chrome` and external
-  Ctrl+V can miss Qt's hidden input. The runner records that limitation explicitly
-  and separately asserts the Paste button; full Chrome must pass both shortcuts.
+  The Paste button passes text to `paste_text`, which uses the existing native
+  paste operation without replacing rich content in the system clipboard.
+  An empty result or a changed destination leaves the selection intact.
+  Qt 6.12.1 can listen on the canvas even when the browser targets its sibling
+  input. Both text demos opt into `textInput` in the shared packager. It relays
+  an unhandled paste to Qt with the same clipboard data and ignores non-text
+  transfers. Qt still performs the edit. The runner requires internal and
+  external Ctrl+V and separately checks the toolbar action. Check full desktop
+  browsers as well as Chrome headless-shell when changing the Qt kit.
 - Unicode byte preservation does not imply every script is present in the
   embedded font. Load an appropriate font for scripts outside its coverage.
   Complete fallback/complex-script rendering is not established by the

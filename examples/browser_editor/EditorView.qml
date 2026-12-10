@@ -37,6 +37,39 @@ Item {
         anchors.bottom: horizontal.visible ? horizontal.top : parent.bottom
         onVertical_scroll_max_changed: Qt.callLater(view.syncScrollbars)
         onHorizontal_scroll_max_changed: Qt.callLater(view.syncScrollbars)
+        // Scintilla supplies the available actions, labels, enabled states and
+        // command IDs for this selection. Qt only hosts the popup.
+        onClearContextMenu: {
+            while (editMenu.count)
+                editMenu.removeAction(editMenu.actionAt(0))
+        }
+        onAddToContextMenu: (menuId, label, available) => {
+            editMenu.addAction(editCommand.createObject(editMenu, {
+                commandId: menuId, text: label, enabled: available
+            }))
+        }
+        onShowContextMenu: pos => {
+            const point = mapFromGlobal(pos.x, pos.y)
+            editMenu.popup(document, point.x, point.y)
+        }
+    }
+
+    Menu {
+        id: editMenu
+        palette: view.palette
+        height: Math.min(implicitHeight, view.height)
+        delegate: MenuItem {
+            implicitHeight: 30
+            palette.windowText: enabled ? view.foreground : (view.dark ? "#858585" : "#808080")
+        }
+    }
+
+    Component {
+        id: editCommand
+        Action {
+            required property int commandId
+            onTriggered: document.cmdContextMenu(commandId)
+        }
     }
 
     SourcePreview {

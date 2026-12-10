@@ -119,6 +119,9 @@ def validate(args):
             assert text() == "    hello\nworld\n"
             page.keyboard.press("Shift+Tab")
             assert text() == "hello\nworld\n"
+            frames()
+            page.keyboard.type("X")
+            assert text() == "Xhello\nworld\n"
             checked("tab indentation and dedentation")
 
             load("")
@@ -151,13 +154,7 @@ def validate(args):
             external_shortcut = text() == "outside Ω 😀"
             result["clipboard_shortcuts"] = {"copy": True, "cut": True,
                 "internal_paste": internal_shortcut, "external_paste": external_shortcut}
-            if result["has_chrome_object"]:
-                assert internal_shortcut and external_shortcut, result["clipboard_shortcuts"]
-            else:
-                result["clipboard_shortcuts"]["limitation"] = (
-                    "Chrome headless shell omits window.chrome. Qt 6.12.1 selects canvas clipboard "
-                    "handlers although native paste targets its sibling input element; full Chrome "
-                    "uses document handlers. The toolbar's Clipboard API paste is checked below.")
+            assert internal_shortcut and external_shortcut, result["clipboard_shortcuts"]
             load("replace this selection")
             page.keyboard.press("Control+a")
             page.evaluate("navigator.clipboard.writeText('outside Ω 😀')")
@@ -167,6 +164,19 @@ def validate(args):
             assert text() == "replace this selection"
             checked("system clipboard copy/cut and explicit browser paste with native undo",
                     result["clipboard_shortcuts"])
+
+            load("keep this")
+            page.keyboard.press("Control+a")
+            page.evaluate("""async () => {
+                const png = await new Promise(resolve => document.createElement('canvas').toBlob(resolve));
+                await navigator.clipboard.write([new ClipboardItem({'image/png': png})]);
+            }""")
+            page.locator("#paste").click()
+            page.wait_for_function("document.querySelector('#message').textContent.includes('no text')")
+            assert command("selected")["selected"] == "keep this"
+            assert not command("state")["modified"]
+            assert page.evaluate("navigator.clipboard.read().then(data => data[0].types.includes('image/png'))")
+            checked("non-text paste preserves the clipboard, selection and document")
 
             load("")
             cdp = context.new_cdp_session(page)
@@ -198,6 +208,57 @@ def validate(args):
             assert text() == "alpha beta alpha\n"
             checked("native find panel, replacement contents and grouped replacement undo")
 
+            for replace in (False, True):
+                load("alpha beta gamma\n")
+                page.keyboard.press("Control+h")
+                frames()
+                if replace:
+                    page.keyboard.press("Tab")
+                    frames()
+                box = page.locator("#screen").bounding_box()
+                # Different locations keep these independent clicks out of
+                # Scintilla's double-click interval even on fast hosts.
+                position = 11 if replace else 6
+                point = command("point", position=position)
+                page.mouse.click(box["x"] + point["x"] + 1, box["y"] + point["lineHeight"] / 2)
+                page.keyboard.type("X")
+                assert text() == ("alpha beta Xgamma\n" if replace else "alpha Xbeta gamma\n")
+                page.keyboard.press("Escape")
+                assert not command("state")["findVisible"]
+            checked("source clicks return text input from both Find and Replace fields")
+
+            load("token other\ntoken\n", "words.cpp")
+            point = command("point", position=2)
+            x, y = box["x"] + point["x"], box["y"] + point["lineHeight"] / 2
+            other = command("point", position=12)
+            area = dict(x=box["x"] + other["x"], y=box["y"] + other["y"],
+                        width=40, height=other["lineHeight"])
+            plain = page.screenshot(clip=area)
+            page.mouse.dblclick(x, y)
+            frames()
+            assert command("selected")["selected"] == "token"
+            assert page.screenshot(clip=area) != plain
+            page.keyboard.press("Escape")
+            frames()
+            assert page.screenshot(clip=area) == plain
+            assert command("selected")["selected"] == "token"
+            page.mouse.click(x, y, button="right")
+            frames()
+            # Delete is the sixth command in Scintilla's source popup.
+            page.mouse.click(x + 50, y + 5 * 30 + 15)
+            frames()
+            assert text() == " other\ntoken\n"
+            page.keyboard.press("Control+z")
+            assert text() == "token other\ntoken\n"
+            checked("double-click occurrences, Escape, native context menu Delete and undo")
+
+            short_x = command("point", position=0)["x"]
+            load("line\n" * 1000)
+            assert command("point", position=0)["x"] > short_x
+            load("short")
+            assert command("point", position=0)["x"] == short_x
+            checked("native line number margin grows and shrinks with digit count")
+
             endings = ["", "one", "one\n", "one\r\ntwo\r\n", "one\rtwo\r", "a\r\nb\nc\r"]
             for value in endings:
                 load(value)
@@ -216,6 +277,18 @@ def validate(args):
             download.save_as(output)
             assert output.read_bytes() == source.encode("utf-8")
             checked("browser file upload and byte-exact UTF-8/CRLF download")
+            page.keyboard.press("Control+End")
+            page.keyboard.type("X")
+            # Check the HTML directly before any bridge call can refresh it.
+            page.wait_for_function("document.querySelector('#document').textContent.includes('modified')")
+            with page.expect_download() as shortcut:
+                page.keyboard.press("Control+s")
+            assert shortcut.value.suggested_filename == "imported.cpp"
+            assert shortcut.value.path().read_bytes() == (source + "X").encode("utf-8")
+            assert command("state")["modified"]
+            page.keyboard.press("Control+z")
+            assert not command("state")["modified"]
+            checked("native change notifications, Ctrl+S export and retained unsaved-change guard")
 
             page.locator("#theme").click()
             frames()

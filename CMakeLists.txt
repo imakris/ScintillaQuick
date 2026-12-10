@@ -303,6 +303,16 @@ if(SCINTILLAQUICK_BUILD_BROWSER_DEMO)
         target_compile_definitions(scintillaquick_browser_editor PRIVATE
             SCINTILLAQUICK_DEMO_SYNTAX=1)
     endif()
+    set(SCINTILLAQUICK_BROWSER_TEXT_PROVIDER "" CACHE PATH
+        "Optional host source directory providing BrowserText and browser_text.h")
+    if(SCINTILLAQUICK_BROWSER_TEXT_PROVIDER)
+        if(NOT SCINTILLAQUICK_BUILD_SYNTAX)
+            message(FATAL_ERROR "The browser text provider requires SCINTILLAQUICK_BUILD_SYNTAX")
+        endif()
+        add_subdirectory("${SCINTILLAQUICK_BROWSER_TEXT_PROVIDER}" browser_text)
+        target_link_libraries(scintillaquick_browser_editor PRIVATE BrowserText)
+        target_compile_definitions(scintillaquick_browser_editor PRIVATE SCINTILLAQUICK_DEMO_HOST_TEXT=1)
+    endif()
     # Match Logonomic's code and UI fonts. These resources belong only to the
     # standalone demo; consumers remain free to provide their own fonts.
     qt_add_resources(scintillaquick_browser_editor demo_font

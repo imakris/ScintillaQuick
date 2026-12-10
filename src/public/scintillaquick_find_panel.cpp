@@ -297,13 +297,12 @@ class ScintillaQuick_item::Find_panel final : public QQuickItem
         update();
     }
 
-    void clearFieldFocus()
+    void clearFieldFocus(Qt::FocusReason reason)
     {
-        // The owner is a focus scope. Hiding a descendant does not clear its
-        // focus, and focusing the scope again would return keys to that hidden
-        // field instead of the document.
-        m_find_field->setFocus(false, Qt::ShortcutFocusReason);
-        m_replace_field->setFocus(false, Qt::ShortcutFocusReason);
+        // Focusing the owning scope alone returns keys to the field, even
+        // after a source click or after the panel has been hidden.
+        m_find_field->setFocus(false, reason);
+        m_replace_field->setFocus(false, reason);
     }
 
     QSGNode* updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*) override
@@ -816,6 +815,13 @@ void ScintillaQuick_item::updateFindPanelGeometry()
     m_find_panel->setY(std::max<qreal>(0.0, height() - m_find_panel->height()));
 }
 
+void ScintillaQuick_item::clear_find_field_focus(Qt::FocusReason reason)
+{
+    if (m_find_panel) {
+        m_find_panel->clearFieldFocus(reason);
+    }
+}
+
 bool ScintillaQuick_item::findPanelVisible() const
 {
     return m_find_panel_visible;
@@ -839,7 +845,7 @@ void ScintillaQuick_item::setFindPanelVisible(bool visible)
         m_find_panel->focusFindField();
     }
     else if (m_find_panel) {
-        m_find_panel->clearFieldFocus();
+        clear_find_field_focus(Qt::ShortcutFocusReason);
         m_find_panel->setVisible(false);
         forceActiveFocus(Qt::ShortcutFocusReason);
     }

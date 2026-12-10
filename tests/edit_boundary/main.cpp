@@ -143,6 +143,27 @@ void test_find_panel_returns_keyboard_focus_to_document()
         editor.setReplacementText(QStringLiteral("visible swap"));
         SQ_EXPECT(window.activeFocusItem() == field);
 
+        // Clicking back into the source should leave the panel visible, but
+        // route the next typed character to the document at the clicked caret.
+        // Space the two clicks apart so Scintilla treats both as single clicks.
+        const int offset = field_name == QStringLiteral("scintillaquickFindField") ? 2 : 5;
+        const QPointF point(editor.send(SCI_POINTXFROMPOSITION, 0, offset) + 1,
+            editor.send(SCI_TEXTHEIGHT, 0) / 2);
+        QMouseEvent press(QEvent::MouseButtonPress, point, point, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, point, point, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&editor, &press);
+        QCoreApplication::sendEvent(&editor, &release);
+        SQ_EXPECT(editor.findPanelVisible());
+        SQ_EXPECT(window.activeFocusItem() == &editor);
+        QKeyEvent insert(QEvent::KeyPress, Qt::Key_X, Qt::NoModifier, QStringLiteral("x"));
+        QCoreApplication::sendEvent(&window, &insert);
+        SQ_EXPECT(text_of(editor) == QStringLiteral("source").insert(offset, QLatin1Char('x')));
+        SQ_EXPECT(editor.findText() == QStringLiteral("visible needle"));
+        SQ_EXPECT(editor.replacementText() == QStringLiteral("visible swap"));
+        editor.send(SCI_UNDO);
+        editor.send(SCI_SETSEL, 0, 0);
+        field->forceActiveFocus();
+
         QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QCoreApplication::sendEvent(&window, &escape);
         SQ_EXPECT(!editor.findPanelVisible());
@@ -2504,6 +2525,59 @@ void test_native_paste_requires_text_clipboard()
     SQ_EXPECT(editor.send(SCI_CANPASTE) == 0);
 }
 
+void test_paste_supplied_text_preserves_clipboard()
+{
+    ScintillaQuick_item editor;
+    auto* mime = new QMimeData;
+    mime->setText(QStringLiteral("original"));
+    mime->setHtml(QStringLiteral("<b>original</b>"));
+    QGuiApplication::clipboard()->setMimeData(mime);
+
+    editor.setProperty("text", QStringLiteral("AoldB"));
+    editor.send(SCI_SETEOLMODE, SC_EOL_CRLF);
+    editor.send(SCI_SETSEL, 4, 1);
+    editor.paste_text({});
+    SQ_EXPECT(editor.send(SCI_GETANCHOR) == 4);
+    SQ_EXPECT(editor.send(SCI_GETCURRENTPOS) == 1);
+    SQ_EXPECT(!editor.send(SCI_CANUNDO));
+
+    const QString supplied = QStringLiteral("caf\u00e9\n\u03a9");
+    int changes = 0;
+    QObject::connect(&editor, &ScintillaQuick_item::textChanged, [&] { ++changes; });
+    editor.paste_text(supplied);
+    SQ_EXPECT(text_of(editor) == QStringLiteral("Acaf\u00e9\r\n\u03a9B"));
+    SQ_EXPECT(changes == 1);
+    editor.send(SCI_UNDO);
+    SQ_EXPECT(text_of(editor) == QStringLiteral("AoldB"));
+    editor.send(SCI_SETSEL, 4, 1);
+    editor.setProperty("readonly", true);
+    editor.paste_text(supplied);
+    SQ_EXPECT(text_of(editor) == QStringLiteral("AoldB"));
+    SQ_EXPECT(editor.send(SCI_GETANCHOR) == 4);
+    SQ_EXPECT(editor.send(SCI_GETCURRENTPOS) == 1);
+    editor.setProperty("readonly", false);
+    bool intercepted = false;
+    editor.set_edit_handler([&](const ScintillaQuick_edit_transaction& transaction) {
+        intercepted = true;
+        SQ_EXPECT(transaction.replacements.size() == 1);
+        const auto& replacement = transaction.replacements.front();
+        SQ_EXPECT(replacement.position == 1 && replacement.deleted_length == 3);
+        SQ_EXPECT(replacement.inserted_text == QStringLiteral("caf\u00e9\r\n\u03a9").toUtf8());
+        return ScintillaQuick_edit_result{ScintillaQuick_edit_disposition::REJECTED, {}};
+    });
+    editor.paste_text(supplied);
+    SQ_EXPECT(intercepted);
+    SQ_EXPECT(text_of(editor) == QStringLiteral("AoldB"));
+    editor.set_edit_handler({});
+    editor.setProperty("text", QStringLiteral("a\n123456789\n"));
+    editor.send(SCI_LINEEND);
+    editor.paste_text(QStringLiteral("bcde"));
+    editor.send(SCI_LINEDOWN);
+    SQ_EXPECT(editor.send(SCI_GETCURRENTPOS) == 11);
+    SQ_EXPECT(QGuiApplication::clipboard()->text() == QStringLiteral("original"));
+    SQ_EXPECT(QGuiApplication::clipboard()->mimeData()->html() == QStringLiteral("<b>original</b>"));
+}
+
 void test_regex_selection_keeps_document_context()
 {
     ScintillaQuick_item editor;
@@ -3373,6 +3447,7 @@ int main(int argc, char** argv)
     test_deferred_settext_preserves_observer_styling();
     test_find_replace_edit_boundary_outcomes();
     test_native_paste_requires_text_clipboard();
+    test_paste_supplied_text_preserves_clipboard();
     test_regex_selection_keeps_document_context();
     test_readonly_notification_covers_direct_messages();
     test_transaction_tracking_survives_unhandled_nested_undo_groups();

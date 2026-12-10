@@ -850,10 +850,8 @@ void ScintillaQuick_core::CopyToClipboard(const SelectionText& selected_text)
     CopyToModeClipboard(selected_text, QClipboard::Clipboard);
 }
 
-void ScintillaQuick_core::PasteFromMode(QClipboard::Mode clipboard_mode)
+void ScintillaQuick_core::PasteFromMimeData(const QMimeData* mime_data)
 {
-    QClipboard* clipboard      = QGuiApplication::clipboard();
-    const QMimeData* mime_data = clipboard->mimeData(clipboard_mode);
     // An unsupported clipboard must not turn paste into selection deletion.
     if (!mime_data || !mime_data->hasText()) {
         return;
@@ -861,8 +859,7 @@ void ScintillaQuick_core::PasteFromMode(QClipboard::Mode clipboard_mode)
     bool is_rectangular        = is_rectangular_in_mime(mime_data);
     bool is_line               = SelectionEmpty() && is_line_cut_copy_in_mime(
         mime_data, m_owner->cross_platform_line_copy_enabled());
-    QString text               = clipboard->text(clipboard_mode);
-    QByteArray utext           = BytesForDocument(text);
+    QByteArray utext           = BytesForDocument(mime_data->text());
     utext.replace('\0', ' ');
 
     UndoGroup ug(pdoc);
@@ -874,7 +871,7 @@ void ScintillaQuick_core::PasteFromMode(QClipboard::Mode clipboard_mode)
 
 void ScintillaQuick_core::Paste()
 {
-    PasteFromMode(QClipboard::Clipboard);
+    PasteFromMimeData(QGuiApplication::clipboard()->mimeData());
 }
 
 bool ScintillaQuick_core::CanPaste()

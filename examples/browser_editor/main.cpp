@@ -2,31 +2,65 @@
 // Licensed under the BSD 2-Clause License, see LICENSE file for details.
 
 #include <scintillaquick/scintillaquick_item.h>
+#include <scintillaquick/scintillaquick_occurrences.h>
 #include <scintillaquick/scintillaquick_source_preview.h>
-#ifdef SCINTILLAQUICK_DEMO_SYNTAX
+#ifdef SCINTILLAQUICK_DEMO_HOST_TEXT
+#include <browser_text.h>
+#elif defined(SCINTILLAQUICK_DEMO_SYNTAX)
 #include <scintillaquick/scintillaquick_syntax.h>
 #endif
 
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QFile>
-#include <QClipboard>
 #include <QGuiApplication>
 #include <QInputMethod>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QQuickView>
 #include <QQuickStyle>
 #include <algorithm>
 
 #ifdef Q_OS_WASM
 #include <emscripten/bind.h>
+#include <emscripten.h>
 #endif
 
 namespace {
 
-ScintillaQuick_item* editor = nullptr;
+// Match the desktop host's two document actions. ScintillaQuick handles the
+// rest of the key map, including Find, selection, indentation and undo.
+class BrowserEditor : public ScintillaQuick_item
+{
+    Q_OBJECT
+
+public:
+    using ScintillaQuick_item::ScintillaQuick_item;
+    ScintillaQuick_occurrences occurrences{this};
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier &&
+            !findPanelVisible() && !input_method_composing() && occurrences.active()) {
+            occurrences.clear();
+            event->accept();
+            return;
+        }
+#ifdef Q_OS_WASM
+        if (event->matches(QKeySequence::Save)) {
+            event->accept();
+            EM_ASM({ if (window.editorDemo) queueMicrotask(window.editorDemo.download); });
+            return;
+        }
+#endif
+        ScintillaQuick_item::keyPressEvent(event);
+    }
+};
+
+BrowserEditor* editor = nullptr;
 ScintillaQuick_source_preview* overview = nullptr;
 QString filename = QStringLiteral("hello.cpp");
 bool dark = true;
@@ -85,10 +119,19 @@ void apply_presentation()
 {
     // Match Logonomic's normal source editor and its framework UI tokens.
     // The source references and exact font provenance are in docs/webassembly.md.
+#ifdef SCINTILLAQUICK_DEMO_HOST_TEXT
+    const auto palette = browser_text::editor_base_palette(dark);
+    const QColor foreground = palette.foreground;
+    const QColor background = palette.background;
+    const QColor gutter = palette.margin_background;
+    const QColor gutter_foreground = palette.margin_foreground;
+#else
     const QColor foreground(dark ? "#e6e6e6" : "#202020");
     const QColor background(dark ? "#1f1f1f" : "#ffffff");
     const QColor gutter(dark ? "#252526" : "#f0f0f0");
     const QColor gutter_foreground(dark ? "#8a8a8a" : "#606060");
+#endif
+    editor->window()->setColor(background);
     const QColor selection = dark ? background.lighter(170) : background.darker(124);
     editor->send(SCI_STYLESETFORE, STYLE_DEFAULT, scintillaquick::rgb_from_color(foreground));
     editor->send(SCI_STYLESETBACK, STYLE_DEFAULT, scintillaquick::rgb_from_color(background));
@@ -105,8 +148,8 @@ void apply_presentation()
     editor->send(SCI_SETSELFORE, 1, scintillaquick::rgb_from_color(foreground));
     editor->send(SCI_SETWHITESPACEFORE, 1, scintillaquick::rgb_from_color(gutter_foreground));
     editor->send(SCI_SETWHITESPACEBACK, 1, scintillaquick::rgb_from_color(background));
-    editor->send(SCI_SETMARGINTYPEN, 0, SC_MARGIN_NUMBER);
-    editor->send(SCI_SETMARGINWIDTHN, 0, 62);
+    editor->send(SCI_STYLESETFORE, STYLE_INDENTGUIDE, scintillaquick::rgb_from_color(gutter_foreground));
+    ScintillaQuick_occurrences::configure_view(editor, overview->occurrence_color());
     editor->send(SCI_SETMARGINTYPEN, 1, SC_MARGIN_SYMBOL);
     editor->send(SCI_SETMARGINMASKN, 1, SC_MASK_FOLDERS);
     editor->send(SCI_SETMARGINSENSITIVEN, 1, 1);
@@ -141,8 +184,16 @@ void apply_presentation()
     editor->setFindPanelSelectionBackgroundColor(QColor(dark ? "#707070" : "#6a7fad"));
     editor->setFindPanelSelectionForegroundColor(QColor(dark ? "#e6e6e6" : "#ffffff"));
 #ifdef SCINTILLAQUICK_DEMO_SYNTAX
+#ifdef SCINTILLAQUICK_DEMO_HOST_TEXT
+    browser_text::configure_document_syntax(*editor, filename, dark);
+#else
     scintillaquick::configure_default_syntax(*editor, filename, dark);
-    editor->send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>("fold"), reinterpret_cast<sptr_t>("1"));
+#endif
+    const auto fold = reinterpret_cast<uptr_t>("fold");
+    if (!editor->send(SCI_GETPROPERTYINT, fold)) {
+        editor->send(SCI_SETPROPERTY, fold, reinterpret_cast<sptr_t>("1"));
+        editor->send(SCI_COLOURISE, 0, -1);
+    }
 #endif
     overview->refresh_style();
 }
@@ -153,6 +204,7 @@ QJsonObject state(bool include_text = false)
     QJsonObject result {
         {"component", "ScintillaQuick C++ / Qt Quick"}, {"filename", filename},
         {"bytes", static_cast<int>(editor->send(SCI_GETLENGTH))},
+        {"revision", static_cast<qint64>(editor->native_content_revision())},
         {"lines", static_cast<int>(editor->send(SCI_GETLINECOUNT))},
         {"anchor", static_cast<int>(editor->send(SCI_GETANCHOR))},
         {"caret", static_cast<int>(editor->send(SCI_GETCURRENTPOS))},
@@ -193,34 +245,34 @@ std::string command(const std::string& json)
     QJsonObject extra;
     if (action == "load" || action == "sample" || action == "large") {
         QString text;
+        QString name;
         if (action == "sample") {
             const int index = std::clamp(input.value("index").toInt(), 0, int(names.size()) - 1);
-            filename = names[index];
+            name = names[index];
             text = samples[index];
         } else if (action == "large") {
             const int lines = std::clamp(input.value("lines").toInt(20000), 1, 100000);
-            filename = QStringLiteral("large.cpp");
+            name = QStringLiteral("large.cpp");
             text.reserve(lines * 80);
             for (int line = 0; line < lines; ++line)
                 text += QStringLiteral("const int value_%1 = %1; // source line %1, Unicode: café\n").arg(line);
         } else {
-            filename = input.value("filename").toString("untitled.txt");
+            name = input.value("filename").toString("untitled.txt");
             text = input.value("text").toString();
         }
         if (text.contains(QChar::Null))
             return R"({"error":"This text demo does not load files containing NUL bytes"})";
+        filename = name;
         editor->set_text_deferred_styling(text);
         editor->send(SCI_EMPTYUNDOBUFFER);
         editor->send(SCI_SETSAVEPOINT);
         editor->send(SCI_SETEOLMODE, text.contains("\r\n") ? SC_EOL_CRLF
             : text.contains('\r') ? SC_EOL_CR : SC_EOL_LF);
         apply_presentation();
-        editor->send(SCI_COLOURISE, 0, -1);
         editor->forceActiveFocus();
     } else if (action == "theme") {
         dark = input.value("dark").toBool();
         editor->parentItem()->setProperty("dark", dark);
-        editor->window()->setColor(QColor(dark ? "#1f1f1f" : "#ffffff"));
         apply_presentation();
     } else if (action == "font") {
         editor->setProperty("font", pixel_font(input.value("family").toString(mono_family),
@@ -240,8 +292,7 @@ std::string command(const std::string& json)
         // The HTML button obtains clipboard permission asynchronously. Feed
         // the resulting text through the ordinary Qt/Scintilla paste path so
         // EOL conversion, selection replacement and undo remain native.
-        QGuiApplication::clipboard()->setText(input.value("text").toString());
-        editor->send(SCI_PASTE);
+        editor->paste_text(input.value("text").toString());
     } else if (action == "select") {
         editor->send(SCI_SETSEL, input.value("anchor").toInt(), input.value("caret").toInt());
     } else if (action == "focus") {
@@ -250,8 +301,6 @@ std::string command(const std::string& json)
         // active. Ask Qt to focus its browser text input again through the
         // public input-method API, including when item focus did not change.
         QGuiApplication::inputMethod()->show();
-    } else if (action == "savePoint") {
-        editor->send(SCI_SETSAVEPOINT);
     } else if (action == "fonts") {
         extra["fonts"] = QJsonArray::fromStringList(QFontDatabase::families());
     } else if (action == "presentation") {
@@ -333,7 +382,7 @@ int main(int argc, char** argv)
     ui_family = register_font(ui_font_resource);
     app.setFont(pixel_font(ui_family, ui_pixel_size));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    qmlRegisterType<ScintillaQuick_item>("BrowserEditor", 1, 0, "SourceEditor");
+    qmlRegisterType<BrowserEditor>("BrowserEditor", 1, 0, "SourceEditor");
     qmlRegisterType<ScintillaQuick_source_preview>("BrowserEditor", 1, 0, "SourcePreview");
     QQuickView window;
     window.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -342,9 +391,22 @@ int main(int argc, char** argv)
     window.setColor(QColor("#1f1f1f"));
     window.setSource(QUrl(QStringLiteral("qrc:/editor/EditorView.qml")));
     if (!window.rootObject()) return 1;
-    editor = window.rootObject()->findChild<ScintillaQuick_item*>("document");
+    editor = window.rootObject()->findChild<BrowserEditor*>("document");
     overview = window.rootObject()->findChild<ScintillaQuick_source_preview*>("overview");
     if (!editor || !overview) qFatal("Editor view is incomplete");
+    overview->set_occurrence_source(&editor->occurrences);
+    QObject::connect(editor, &ScintillaQuick_item::doubleClick, editor, [] {
+        editor->occurrences.highlight_selected_word(editor);
+    });
+    QObject::connect(&editor->occurrences, &ScintillaQuick_occurrences::occurrence_rows_changed,
+                     overview, [] { overview->set_occurrence_rows(editor->occurrences.occurrence_rows()); });
+#ifdef Q_OS_WASM
+    const auto refresh = [] {
+        EM_ASM({ if (window.editorDemo) window.editorDemo.scheduleRefresh(); });
+    };
+    QObject::connect(editor, &ScintillaQuick_item::textChanged, editor, refresh);
+    QObject::connect(editor, &ScintillaQuick_item::savePointChanged, editor, refresh);
+#endif
     QObject::connect(overview, &ScintillaQuick_source_preview::line_requested, editor, [](int line) {
         // The preview reports one-based document lines. Scintilla scrolls in
         // display rows, which differ when text wraps or a block is folded.
@@ -357,7 +419,10 @@ int main(int argc, char** argv)
     });
     auto& item = *editor;
     item.setProperty("font", pixel_font(mono_family, editor_pixel_size, true));
+    item.set_auto_line_number_margin(0);
     item.send(SCI_SETCODEPAGE, SC_CP_UTF8);
+    item.send(SCI_SETTABINDENTS, 1);
+    item.send(SCI_SETINDENTATIONGUIDES, SC_IV_LOOKBOTH);
     item.send(SCI_SETTABWIDTH, 4);
     item.send(SCI_SETINDENT, 4);
     item.send(SCI_SETUSETABS, 0);
@@ -367,3 +432,5 @@ int main(int argc, char** argv)
     item.forceActiveFocus();
     return app.exec();
 }
+
+#include "main.moc"

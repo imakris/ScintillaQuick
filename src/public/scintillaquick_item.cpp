@@ -990,6 +990,50 @@ bool ScintillaQuick_item::stream_paste_replacement(
     return true;
 }
 
+void ScintillaQuick_item::paste_text(const QString& text)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+    QMimeData data;
+    data.setText(QString(text).replace(QChar::Null, QLatin1Char(' ')));
+    with_property_batch([&] { paste_supplied_or_primary(&data); });
+}
+
+void ScintillaQuick_item::paste_supplied_or_primary(const QMimeData* supplied)
+{
+    // A declining edit handler can replace the primary selection. Reacquire
+    // its borrowed MIME data before passing it to the native paste operation.
+    const auto data = [supplied] {
+        return supplied ? supplied : QGuiApplication::clipboard()->mimeData(QClipboard::Selection);
+    };
+    if (m_evaluating_edit_handler > 0) {
+        dispatch_scintilla_message_raw(SCI_SETSTATUS, static_cast<uptr_t>(Status::Failure), 0);
+        return;
+    }
+    auto disposition = ScintillaQuick_edit_disposition::DECLINED;
+    if (m_applying_handled_edit == 0 && edit_handler_active()) {
+        ScintillaQuick_edit_replacement replacement;
+        if (!stream_paste_replacement(data(), replacement)) {
+            dispatch_scintilla_message_raw(SCI_SETSTATUS, static_cast<uptr_t>(Status::Failure), 0);
+            return;
+        }
+        disposition = dispatch_edit(std::move(replacement));
+        if (disposition == ScintillaQuick_edit_disposition::REJECTED) {
+            return;
+        }
+    }
+    if (disposition == ScintillaQuick_edit_disposition::DECLINED && !m_core->pdoc->IsReadOnly()) {
+        m_core->PasteFromMimeData(data());
+        // SCI_PASTE also updates the column used by Up and Down.
+        if (supplied && m_core->caretSticky != CaretSticky::On) {
+            m_core->SetLastXChosen();
+        }
+    }
+    cursorChangedUpdateMarker();
+    request_scene_graph_update(true, true, false);
+}
+
 bool ScintillaQuick_item::document_edit_message(unsigned int i_message) const
 {
     switch (i_message) {
@@ -1382,7 +1426,22 @@ bool ScintillaQuick_item::event(QEvent* event)
     return with_property_batch([&] {
         if (event->type() == QEvent::KeyPress) {
             // Circumvent the tab focus convention.
-            keyPressEvent(static_cast<QKeyEvent*>(event));
+            auto* key = static_cast<QKeyEvent*>(event);
+            keyPressEvent(key);
+#ifdef Q_OS_WASM
+            // The browser can move DOM focus after Qt consumes Tab (indent
+            // or switch Find fields). Restore Qt's text input once traversal
+            // completes, only if the same editor still owns keyboard focus.
+            if (key->isAccepted() && (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)) {
+                if (auto* target = qobject_cast<ScintillaQuick_item*>(QGuiApplication::focusObject())) {
+                    QTimer::singleShot(0, target, [target] {
+                        if (QGuiApplication::focusObject() == target) {
+                            QGuiApplication::inputMethod()->show();
+                        }
+                    });
+                }
+            }
+#endif
             return event->isAccepted();
         }
         return QQuickItem::event(event);
@@ -1722,6 +1781,7 @@ void ScintillaQuick_item::mousePressEvent(QMouseEvent * event)
     emit buttonPressed(event);
 
     auto finish_consumed_press = [this, event]() {
+        clear_find_field_focus(Qt::MouseFocusReason);
         forceActiveFocus();
         emit enableScrollViewInteraction(false);
         event->setAccepted(true);
@@ -1734,32 +1794,7 @@ void ScintillaQuick_item::mousePressEvent(QMouseEvent * event)
             pos, false, false, m_core->UserVirtualSpace());
         m_core->sel.Clear();
         m_core->SetSelection(selPos, selPos);
-        if (edit_handler_active()) {
-            ScintillaQuick_edit_replacement replacement;
-            const QMimeData* mime_data =
-                QGuiApplication::clipboard()->mimeData(QClipboard::Selection);
-            if (!stream_paste_replacement(mime_data, replacement)) {
-                dispatch_scintilla_message_raw(
-                    SCI_SETSTATUS,
-                    static_cast<uptr_t>(Status::Failure),
-                    0);
-                finish_consumed_press();
-                return;
-            }
-            const ScintillaQuick_edit_disposition disposition =
-                dispatch_edit(std::move(replacement));
-            if (disposition != ScintillaQuick_edit_disposition::DECLINED) {
-                if (disposition == ScintillaQuick_edit_disposition::HANDLED) {
-                    cursorChangedUpdateMarker();
-                    request_scene_graph_update(true, true, false);
-                }
-                finish_consumed_press();
-                return;
-            }
-        }
-        m_core->PasteFromMode(QClipboard::Selection);
-        cursorChangedUpdateMarker();
-        request_scene_graph_update(true, true, false);
+        paste_supplied_or_primary(nullptr);
         finish_consumed_press();
         return;
     }

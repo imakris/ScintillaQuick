@@ -54,7 +54,29 @@ async function loadEmbeddedScript(id) {
         preparation = "        await loadEmbeddedScript('app-runtime');\n        await loadEmbeddedScript('qt-loader');\n"
         wasm_option = "            wasmBinary: await decodePayload('app-wasm'),\n"
     entry = json.dumps(app_name + '_entry')
-    return scripts + '<script>\n' + helpers + f'''window.loadQtDemo = async function(options = {{}}) {{
+    # Both text demos use the same Qt platform input window. Keep the browser
+    # event bridge opt-in so non-editor applications keep Qt's file handling.
+    return scripts + '<script>\n' + helpers + '''function connectQtTextPaste(screen) {
+    screen.addEventListener('paste', event => {
+        // An image-only paste can otherwise become a temporary file URL.
+        if (event.clipboardData && !event.clipboardData.getData('text/plain')) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, true);
+    window.addEventListener('paste', event => {
+        // Qt 6.12 sometimes listens on the canvas while the browser delivers
+        // paste to the sibling input. Let Qt's document handler run first.
+        if (event.defaultPrevented || !event.clipboardData || !screen.contains(event.target)) return;
+        const input = event.composedPath()[0];
+        if (!(input instanceof HTMLInputElement)) return;
+        const canvas = input.parentElement?.querySelector('canvas');
+        if (canvas && !canvas.dispatchEvent(new ClipboardEvent('paste', {
+            cancelable: true, clipboardData: event.clipboardData
+        }))) event.preventDefault();
+    });
+}
+''' + f'''window.loadQtDemo = async function(options = {{}}) {{
     const screen = options.screen || document.getElementById('screen');
     const status = options.status || document.getElementById('status');
     try {{
@@ -70,6 +92,7 @@ async function loadEmbeddedScript(id) {
                 }}
             }}
         }});
+        if (options.textInput) connectQtTextPaste(screen);
         if (options.onLoaded) options.onLoaded(window.qtApplication);
         return window.qtApplication;
     }} catch (error) {{

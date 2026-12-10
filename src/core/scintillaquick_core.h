@@ -172,7 +172,7 @@ private:
     void mark_drop_inside();
     void Copy() override;
     void CopyToClipboard(const SelectionText& selected_text) override;
-    void PasteFromMode(QClipboard::Mode clipboard_mode);
+    void PasteFromMimeData(const QMimeData* mime_data);
     void Paste() override;
     bool CanPaste() override;
     void ClaimSelection() override;

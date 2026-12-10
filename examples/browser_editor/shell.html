@@ -40,9 +40,9 @@ body.light { color-scheme:light; background:#e1e7ea; color:#6d6f72;
 <header><h1>ScintillaQuick <span class="subtitle">/ browser editor</span></h1>
 <p>Open a file or choose an example. Edit, search, and save it locally.</p></header>
 <nav aria-label="Editor controls">
-<label>Example <select id="sample"><option>C / C++</option><option>Python</option><option>JSON</option><option>CMake</option><option>Rust</option><option>Plain text</option></select></label>
-<button id="open">Open file…</button><input id="file" type="file" accept="text/*,.cpp,.h,.py,.json,.cmake,.rs,.txt,.md,.js">
-<button id="save">Download</button><button id="large">20,000 lines</button>
+<label>Example <select id="sample"><option>C / C++</option><option>Python</option><option>JSON</option><option>CMake</option><option>Rust</option><option>Plain text</option><option disabled hidden>Custom</option></select></label>
+<button id="open">Open file…</button><input id="file" type="file" accept="text/*,.cpp,.h,.py,.json,.cmake,.rs,.txt,.md,.js,.vnm_log,.vnm_chat">
+<button id="save" title="Download a copy (Ctrl+S)">Download</button><button id="large">20,000 lines</button>
 <span class="grow"></span>
 <button id="undo">Undo</button><button id="redo">Redo</button>
 <button id="copy">Copy</button><button id="cut">Cut</button><button id="paste">Paste</button>
@@ -59,26 +59,47 @@ body.light { color-scheme:light; background:#e1e7ea; color:#6d6f72;
 @BOOTSTRAP@
 <script>
 const $ = id => document.getElementById(id);
-let module, current;
+let module, current, refreshPending = false, sampleIndex = 0;
 function command(request) {
     const result = JSON.parse(module.editorCommand(JSON.stringify(request)));
     if (result.error) throw new Error(result.error);
     current = result;
-    $('document').textContent = `${result.filename} · ${result.lines.toLocaleString()} lines · ${result.bytes.toLocaleString()} UTF-8 bytes · ${result.lexer || 'plain text'}`;
+    const lexer = result.lexer && result.lexer !== 'null' ? result.lexer : 'plain text';
+    $('document').textContent = `${result.filename} · ${result.lines.toLocaleString()} ${result.lines === 1 ? 'line' : 'lines'} · ${result.bytes.toLocaleString()} UTF-8 bytes · ${lexer}${result.modified ? ' · modified' : ''}`;
     $('undo').disabled = !result.canUndo; $('redo').disabled = !result.canRedo;
     return result;
+}
+function scheduleRefresh() {
+    if (refreshPending) return;
+    refreshPending = true;
+    requestAnimationFrame(() => { refreshPending = false; command({action:'state'}); });
+}
+function download() {
+    const result = command({action:'text'});
+    const url = URL.createObjectURL(new Blob([result.text],{type:'text/plain;charset=utf-8'}));
+    const link = document.createElement('a'); link.href=url; link.download=result.filename; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    // A browser can block or cancel the download. Only a confirmed write
+    // can advance a Scintilla save point, so retain the replacement guard.
+    focusEditor();
 }
 function report(error) { $('message').textContent = error.message || String(error); console.error(error); }
 function focusEditor() { command({action:'focus'}); }
 function replaceDocument(request) {
-    if (command({action:'state'}).modified && !confirm('Replace the current document? Download it first to keep your edits.')) return;
+    if (command({action:'state'}).modified && !confirm('Replace the current document? Download it first to keep your edits.')) {
+        $('sample').selectedIndex = sampleIndex;
+        focusEditor();
+        return;
+    }
     command(request); focusEditor();
+    sampleIndex = request.action === 'sample' ? request.index : $('sample').options.length - 1;
+    $('sample').selectedIndex = sampleIndex;
 }
 function actionButton(id, request) { $(id).onclick = () => { try { command(request); focusEditor(); } catch(error) { report(error); } }; }
 async function start() {
     try {
-        module = await loadQtDemo({screen:$('screen'),status:$('status')});
-        window.editorDemo = {command};
+        module = await loadQtDemo({screen:$('screen'),status:$('status'),textInput:true});
+        window.editorDemo = {command, scheduleRefresh, download};
         const uiFont = command({action:'uiFont'});
         const face = new FontFace('Logonomic UI',`url(data:font/ttf;base64,${uiFont.data})`);
         document.fonts.add(await face.load());
@@ -110,19 +131,25 @@ async function start() {
             } catch(error) { $('message').textContent = 'Open a valid UTF-8 text file: '+error.message; }
             $('file').value = '';
         };
-        $('save').onclick = () => {
-            const result = command({action:'text'});
-            const url = URL.createObjectURL(new Blob([result.text],{type:'text/plain;charset=utf-8'}));
-            const link = document.createElement('a'); link.href=url; link.download=result.filename; link.click();
-            setTimeout(()=>URL.revokeObjectURL(url),1000); command({action:'savePoint'});
-        };
+        $('save').onclick = download;
         actionButton('undo',{action:'undo'}); actionButton('redo',{action:'redo'});
         actionButton('copy',{action:'copy'}); actionButton('cut',{action:'cut'});
         $('paste').onclick = async () => {
             try {
+                const target=command({action:'state'});
                 const text=await navigator.clipboard.readText();
+                const now=command({action:'state'});
+                if (!text || now.revision!==target.revision || now.filename!==target.filename ||
+                    now.anchor!==target.anchor || now.caret!==target.caret) {
+                    $('message').textContent = text ? 'Paste canceled because the destination changed.' : 'Clipboard contains no text.';
+                    if (document.activeElement === $('paste')) focusEditor();
+                    return;
+                }
                 command({action:'paste',text}); focusEditor();
-            } catch(error) { $('message').textContent='Clipboard access was not granted: '+error.message; }
+            } catch(error) {
+                $('message').textContent='Clipboard access was not granted. '+error.message;
+                if (document.activeElement === $('paste')) focusEditor();
+            }
         };
         actionButton('find',{action:'findPanel',replace:true});
         actionButton('fold',{action:'fold',expanded:false}); actionButton('unfold',{action:'fold',expanded:true});
@@ -133,8 +160,6 @@ async function start() {
         const font = () => { command({action:'font',family:$('font').value,size:Number($('size').value)}); focusEditor(); };
         $('font').onchange=font; $('size').onchange=font;
         $('wrap').onchange = () => { command({action:'wrap',enabled:$('wrap').checked}); focusEditor(); };
-        // Poll small view metadata only. Document contents are read on demand.
-        setInterval(() => { if (!document.hidden) command({action:'state'}); },200);
         window.addEventListener('beforeunload',event => { if(module && command({action:'state'}).modified) { event.preventDefault(); event.returnValue=''; } });
         focusEditor();
         window.editorDemoReady=true;
