@@ -132,15 +132,23 @@ int main(int argc, char** argv)
     struct syntax_case_t {
         const char* path;
         const char* lexer;
+        const char* text;
+        int first_style;
     };
     const syntax_case_t cases[] = {
-        {"source.cpp", "cpp"}, {"view.qml", "cpp"},
-        {"settings.json", "json"}, {"module.py", "python"},
-        {"CMakeLists.txt", "cmake"}, {"library.rs", "rust"}
+        {"source.cpp", "cpp", "int value = 42;\n", SCE_C_WORD},
+        {"view.qml", "cpp", "property int count: 42\n", SCE_C_WORD2},
+        {"settings.json", "json", "{\"enabled\": true}\n", SCE_JSON_OPERATOR},
+        {"module.py", "python", "def function():\n    return 42\n", SCE_P_WORD},
+        {"CMakeLists.txt", "cmake", "set(VALUE 42)\n", SCE_CMAKE_COMMANDS},
+        {"library.rs", "rust", "fn main() {}\n", SCE_RUST_WORD}
     };
     for (const auto& entry : cases) {
+        pane.sends(SCI_SETTEXT, 0, entry.text);
         scintillaquick::configure_default_syntax(pane, QString::fromUtf8(entry.path), true);
         require(lexer_name(pane) == entry.lexer, "path selects its language");
+        require(pane.send(SCI_GETSTYLEAT, 0) == entry.first_style,
+            "each default language styles a representative token");
     }
 
     const QByteArray example("int value;\n/// world() << myValue; Message<Enclosure<T>>.");

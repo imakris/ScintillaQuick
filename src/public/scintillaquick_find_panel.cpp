@@ -297,6 +297,15 @@ class ScintillaQuick_item::Find_panel final : public QQuickItem
         update();
     }
 
+    void clearFieldFocus()
+    {
+        // The owner is a focus scope. Hiding a descendant does not clear its
+        // focus, and focusing the scope again would return keys to that hidden
+        // field instead of the document.
+        m_find_field->setFocus(false, Qt::ShortcutFocusReason);
+        m_replace_field->setFocus(false, Qt::ShortcutFocusReason);
+    }
+
     QSGNode* updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*) override
     {
         QQuickWindow* quick_window = window();
@@ -516,7 +525,9 @@ class ScintillaQuick_item::Find_panel final : public QQuickItem
     void sync_field_text(Find_field* field, const Field_visual_state& state, const QString& text)
     {
         if (state.text != text) {
-            field->setProperty("text", text);
+            // Synchronizing a search value must not take keyboard focus from
+            // the document or the other field, including while hidden.
+            field->set_text(text, true, false);
         }
     }
 
@@ -828,6 +839,7 @@ void ScintillaQuick_item::setFindPanelVisible(bool visible)
         m_find_panel->focusFindField();
     }
     else if (m_find_panel) {
+        m_find_panel->clearFieldFocus();
         m_find_panel->setVisible(false);
         forceActiveFocus(Qt::ShortcutFocusReason);
     }

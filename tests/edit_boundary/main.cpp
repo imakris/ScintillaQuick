@@ -18,6 +18,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QObject>
+#include <QQuickWindow>
 
 #include "Scintilla.h"
 
@@ -112,6 +113,53 @@ void test_handler_absent_preserves_direct_edit()
     editor.setProperty("text", QStringLiteral("ac"));
     editor.sends(SCI_INSERTTEXT, 1, "b");
     SQ_EXPECT(text_of(editor) == QStringLiteral("abc"));
+}
+
+void test_find_panel_returns_keyboard_focus_to_document()
+{
+    QQuickWindow window;
+    window.resize(640, 480);
+    ScintillaQuick_item editor(window.contentItem());
+    editor.setSize(QSizeF(640, 480));
+    window.show();
+    window.requestActivate();
+    QCoreApplication::processEvents();
+
+    for (const QString& field_name : {QStringLiteral("scintillaquickFindField"),
+             QStringLiteral("scintillaquickReplaceField")}) {
+        editor.setProperty("text", QStringLiteral("source"));
+        editor.setFindText(QStringLiteral("needle"));
+        editor.setReplacementText(QStringLiteral("swap"));
+        editor.send(SCI_SETSEL, 0, 0);
+        editor.showFindReplace();
+        auto* field = editor.findChild<QQuickItem*>(field_name);
+        SQ_EXPECT(field != nullptr);
+        if (!field) {
+            continue;
+        }
+        field->forceActiveFocus();
+        SQ_EXPECT(window.activeFocusItem() == field);
+        editor.setFindText(QStringLiteral("visible needle"));
+        editor.setReplacementText(QStringLiteral("visible swap"));
+        SQ_EXPECT(window.activeFocusItem() == field);
+
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &escape);
+        SQ_EXPECT(!editor.findPanelVisible());
+        SQ_EXPECT(window.activeFocusItem() == &editor);
+        // Updating hidden search fields (for example through an embedding
+        // application's Replace All action) must not reclaim document focus.
+        editor.setFindText(QStringLiteral("updated needle"));
+        editor.setReplacementText(QStringLiteral("updated swap"));
+        SQ_EXPECT(window.activeFocusItem() == &editor);
+        QKeyEvent typing(QEvent::KeyPress, Qt::Key_X, Qt::NoModifier, QStringLiteral("x"));
+        QCoreApplication::sendEvent(&window, &typing);
+        SQ_EXPECT(text_of(editor) == QStringLiteral("xsource"));
+        SQ_EXPECT(editor.findText() == QStringLiteral("updated needle"));
+        SQ_EXPECT(editor.replacementText() == QStringLiteral("updated swap"));
+        editor.send(SCI_UNDO);
+        SQ_EXPECT(text_of(editor) == QStringLiteral("source"));
+    }
 }
 
 void test_context_menu_focus_handoff()
@@ -3266,6 +3314,7 @@ int main(int argc, char** argv)
 
 
     test_handler_absent_preserves_direct_edit();
+    test_find_panel_returns_keyboard_focus_to_document();
     test_context_menu_focus_handoff();
     test_context_menu_finds_selected_word();
     test_handler_dispositions_and_reentrant_apply();

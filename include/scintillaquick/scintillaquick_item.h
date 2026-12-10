@@ -607,7 +607,7 @@ private:
     const Ime_query_context* ime_query_context() const;
     QString getText() const;
     void setText(const QString& txt);
-    void set_text(const QString& text, bool colourise);
+    void set_text(const QString& text, bool colourise, bool take_focus);
     QFont getFont() const { return m_font; }
     void setFont(const QFont& newFont);
     void setStylesFont(const QFont& f, int style);

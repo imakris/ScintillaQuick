@@ -30,10 +30,17 @@ QString sample_text()
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
+#ifdef Q_OS_WASM
+    // Browser filesystems do not contain the source-tree test font fixtures.
+    if (QFontDatabase::addApplicationFont(":/fonts/Cousine/Cousine-Regular.ttf") < 0) {
+        qFatal("Cannot load the embedded editor font");
+    }
+#else
     QString font_error;
     if (!scintillaquick::shared::ensure_bundled_test_fonts_loaded(&font_error)) {
         qFatal("%s", qPrintable(font_error));
     }
+#endif
 
     QQuickWindow window;
     window.setTitle(QStringLiteral("ScintillaQuick Minimal Editor"));
@@ -43,7 +50,11 @@ int main(int argc, char** argv)
     ScintillaQuick_item editor;
     scintillaquick::examples::bind_item_to_window(editor, window);
 
+#ifdef Q_OS_WASM
+    editor.setProperty("font", QFont(QStringLiteral("Cousine"), 11));
+#else
     editor.setProperty("font", scintillaquick::shared::deterministic_test_font(11));
+#endif
     editor.setProperty("text", sample_text());
     editor.send(SCI_SETWRAPMODE, SC_WRAP_NONE);
     editor.send(SCI_STYLECLEARALL);

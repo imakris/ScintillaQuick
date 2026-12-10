@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@TITLE@</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme:dark; font:14px system-ui,sans-serif; background:#101725; color:#e2e8f0 }
+* { box-sizing:border-box }
+body { margin:0; height:100vh; display:flex; flex-direction:column; overflow:hidden }
+header { padding:14px 20px 11px; border-bottom:1px solid #344057; background:#1b2639 }
+h1 { margin:0 0 4px; font-size:19px; font-weight:650; letter-spacing:.2px }
+header p { margin:0; color:#b9c9df; font-size:12px }
+nav { display:flex; flex-wrap:wrap; gap:7px; align-items:center; padding:10px 16px; background:#172134 }
+button,select,input { font:inherit; border:1px solid #43536e; border-radius:5px; background:#25344b; color:inherit; padding:6px 9px }
+button { cursor:pointer } button:hover { background:#344c6d } button:disabled { opacity:.45; cursor:default }
+button:focus-visible,select:focus-visible { outline:2px solid #7dbaff }
+label { display:flex; align-items:center; gap:6px }
+input[type=range] { width:110px; padding:0 }
+#workspace { position:relative; flex:1; min-height:0; display:grid; grid-template-columns:1fr 16px; grid-template-rows:1fr 16px; background:#141b29 }
+#screen { min-width:0; min-height:0; position:relative; overflow:hidden }
+#vscroll { width:16px; height:100%; margin:0; padding:0; writing-mode:vertical-lr; direction:ltr }
+#hscroll { width:100%; height:16px; margin:0; padding:0; grid-row:2 }
+footer { display:flex; flex-wrap:wrap; gap:16px; padding:8px 18px; color:#b9c9df; background:#1b2639; font-size:12px }
+#status { position:absolute; inset:0; display:grid; place-items:center; z-index:10; background:#141b29 }
+#status[hidden] { display:none }
+#file { display:none }
+.grow { flex:1 }
+details { position:relative } details[open] { max-height:30vh; overflow:auto }
+summary { cursor:pointer } pre { white-space:pre-wrap }
+body.light { color-scheme:light; background:#fff; color:#172b4d }
+body.light header,body.light footer { background:#e9f0f9; color:#334b6b }
+body.light header p { color:#435f84 }
+body.light nav { background:#f3f6fb }
+body.light button,body.light select { background:#fff; border-color:#aabbd2 }
+</style>
+</head>
+<body>
+<header><h1>ScintillaQuick <span style="font-weight:400;color:#7dbaff">/ browser editor</span></h1>
+<p>Open a file or choose an example. Edit, search, and save it locally.</p></header>
+<nav aria-label="Editor controls">
+<label>Example <select id="sample"><option>C / C++</option><option>Python</option><option>JSON</option><option>CMake</option><option>Rust</option><option>Plain text</option></select></label>
+<button id="open">Open file…</button><input id="file" type="file" accept="text/*,.cpp,.h,.py,.json,.cmake,.rs,.txt,.md,.js">
+<button id="save">Download</button><button id="large">20,000 lines</button>
+<span class="grow"></span>
+<button id="undo">Undo</button><button id="redo">Redo</button>
+<button id="copy">Copy</button><button id="cut">Cut</button><button id="paste">Paste</button>
+<button id="find">Find / replace</button><button id="theme">Light theme</button>
+<label>Font <select id="font"><option value="Cousine">Cousine</option><option value="DejaVu Sans Mono">Qt monospace</option></select></label>
+<button id="openfont">Load font…</button><input id="fontfile" type="file" accept=".ttf,.otf" hidden>
+<label>Size <select id="size"><option>10</option><option selected>12</option><option>14</option><option>18</option><option>24</option></select></label>
+<label><input id="wrap" type="checkbox">Wrap</label><button id="fold">Fold</button><button id="unfold">Unfold</button>
+</nav>
+<main id="workspace"><div id="screen"></div><input id="vscroll" type="range" min="0" max="0" value="0" aria-label="Vertical scroll">
+<input id="hscroll" type="range" min="0" max="0" value="0" aria-label="Horizontal scroll"><div id="status" role="status">Loading editor…</div></main>
+<footer><span id="document">Starting…</span><span id="message" role="status">Ctrl+F find · Ctrl+H replace · Ctrl+Z undo · Ctrl+Y redo</span>
+<details><summary>About / licenses</summary><p>The editing surface is the native C++ ScintillaQuick component, rendered by Qt Quick with Lexilla syntax highlighting. Browser controls only open files, call the public editor API, and download UTF-8 text. Files stay on this device. The included Cousine font covers Latin, Greek, and Cyrillic. Load a local TTF or OTF font for other scripts.</p><pre>@NOTICES@</pre></details></footer>
+<noscript>Enable JavaScript to run this editor.</noscript>
+@BOOTSTRAP@
+<script>
+const $ = id => document.getElementById(id);
+let module, current;
+function command(request) {
+    const result = JSON.parse(module.editorCommand(JSON.stringify(request)));
+    if (result.error) throw new Error(result.error);
+    current = result;
+    $('document').textContent = `${result.filename} · ${result.lines.toLocaleString()} lines · ${result.bytes.toLocaleString()} UTF-8 bytes · ${result.lexer || 'plain text'}`;
+    $('undo').disabled = !result.canUndo; $('redo').disabled = !result.canRedo;
+    $('vscroll').max = result.verticalMax; $('vscroll').value = result.firstVisibleLine;
+    $('hscroll').max = result.horizontalMax; $('hscroll').value = result.xOffset;
+    return result;
+}
+function report(error) { $('message').textContent = error.message || String(error); console.error(error); }
+function focusEditor() { command({action:'focus'}); }
+function replaceDocument(request) {
+    if (command({action:'state'}).modified && !confirm('Replace the current document? Download it first to keep your edits.')) return;
+    command(request); focusEditor();
+}
+function actionButton(id, request) { $(id).onclick = () => { try { command(request); focusEditor(); } catch(error) { report(error); } }; }
+async function start() {
+    try {
+        module = await loadQtDemo({screen:$('screen'),status:$('status')});
+        window.editorDemo = {command};
+        command({action:'state'});
+        const fonts = command({action:'fonts'}).fonts;
+        $('font').replaceChildren(...fonts.map(name => new Option(name,name,name==='Cousine',name==='Cousine')));
+        $('openfont').onclick = () => $('fontfile').click();
+        $('fontfile').onchange = async () => {
+            try {
+                const file=$('fontfile').files[0]; if(!file) return;
+                const bytes=new Uint8Array(await file.arrayBuffer());
+                let binary=''; for(let i=0;i<bytes.length;i+=32768) binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+                const result=command({action:'loadFont',data:btoa(binary),size:Number($('size').value)});
+                $('font').replaceChildren(...result.fonts.map(name=>new Option(name,name,name===result.family,name===result.family)));
+                focusEditor();
+            } catch(error) { $('message').textContent=error.message; }
+            $('fontfile').value='';
+        };
+        $('sample').onchange = () => replaceDocument({action:'sample',index:$('sample').selectedIndex});
+        $('large').onclick = () => replaceDocument({action:'large',lines:20000});
+        $('open').onclick = () => $('file').click();
+        $('file').onchange = async () => {
+            try {
+                const file = $('file').files[0]; if (!file) return;
+                const text = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+                if (text.includes('\0')) throw new Error('This text demo does not load files containing NUL bytes.');
+                replaceDocument({action:'load',filename:file.name,text});
+            } catch(error) { $('message').textContent = 'Open a valid UTF-8 text file: '+error.message; }
+            $('file').value = '';
+        };
+        $('save').onclick = () => {
+            const result = command({action:'text'});
+            const url = URL.createObjectURL(new Blob([result.text],{type:'text/plain;charset=utf-8'}));
+            const link = document.createElement('a'); link.href=url; link.download=result.filename; link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),1000); command({action:'savePoint'});
+        };
+        actionButton('undo',{action:'undo'}); actionButton('redo',{action:'redo'});
+        actionButton('copy',{action:'copy'}); actionButton('cut',{action:'cut'});
+        $('paste').onclick = async () => {
+            try {
+                const text=await navigator.clipboard.readText();
+                command({action:'paste',text}); focusEditor();
+            } catch(error) { $('message').textContent='Clipboard access was not granted: '+error.message; }
+        };
+        actionButton('find',{action:'findPanel',replace:true});
+        actionButton('fold',{action:'fold',expanded:false}); actionButton('unfold',{action:'fold',expanded:true});
+        $('theme').onclick = () => {
+            const dark = !current.dark; command({action:'theme',dark});
+            document.body.classList.toggle('light',!dark); $('theme').textContent = dark?'Light theme':'Dark theme'; focusEditor();
+        };
+        const font = () => { command({action:'font',family:$('font').value,size:Number($('size').value)}); focusEditor(); };
+        $('font').onchange=font; $('size').onchange=font;
+        $('wrap').onchange = () => { command({action:'wrap',enabled:$('wrap').checked}); focusEditor(); };
+        for (const id of ['vscroll','hscroll']) $(id).oninput = () => command({action:'scroll',vertical:Number($('vscroll').value),horizontal:Number($('hscroll').value)});
+        // Poll small view metadata only. Document contents are read on demand.
+        setInterval(() => { if (!document.hidden) command({action:'state'}); },200);
+        window.addEventListener('beforeunload',event => { if(module && command({action:'state'}).modified) { event.preventDefault(); event.returnValue=''; } });
+        focusEditor();
+        window.editorDemoReady=true;
+    } catch(error) { report(error); }
+}
+start();
+</script>
+</body>
+</html>

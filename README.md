@@ -16,7 +16,7 @@ companion provide syntax highlighting; see the
 ## Requirements
 
 - CMake `3.25+`, a C++20 compiler, and Qt `6.12+` (`Core`, `Gui`, `Qml`, `Quick`)
-- Windows, Linux, or macOS
+- Windows, Linux, macOS, or Qt for WebAssembly
 
 ## Build and Integrate
 
@@ -70,6 +70,8 @@ For C++, see the runnable
 - [Architecture](docs/architecture.md) and
   [Maintenance Invariants](docs/maintenance_invariants.md): source map, vendored
   changes, and validation guidance
+- [WebAssembly](docs/webassembly.md): browser demo, static Lexilla selection,
+  single-file packaging, embedding, reproducible builds and browser validation
 
 ## License
 

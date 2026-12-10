@@ -3420,15 +3420,15 @@ QString ScintillaQuick_item::getText() const
 
 void ScintillaQuick_item::setText(const QString& txt)
 {
-    set_text(txt, true);
+    set_text(txt, true, true);
 }
 
 void ScintillaQuick_item::set_text_deferred_styling(const QString& text)
 {
-    set_text(text, false);
+    set_text(text, false, true);
 }
 
-void ScintillaQuick_item::set_text(const QString& text, bool colourise)
+void ScintillaQuick_item::set_text(const QString& text, bool colourise, bool take_focus)
 {
     // The batch keeps textChanged() coalesced until the complete setter has
     // finished, so observers never see the intermediate state between
@@ -3450,7 +3450,9 @@ void ScintillaQuick_item::set_text(const QString& text, bool colourise)
         if (colourise) {
             send(SCI_COLOURISE, 0, -1);
         }
-        setFocus(true);
+        if (take_focus) {
+            setFocus(true);
+        }
         syncQuickViewProperties();
     });
     // `textChanged()` flushes when the batch above closes.
