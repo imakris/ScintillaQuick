@@ -6,6 +6,16 @@ function(scintillaquick_add_syntax)
         return()
     endif()
     scintillaquick_add_lexilla()
+    get_target_property(syntax_lexers Lexilla::Lexilla SCINTILLAQUICK_LEXILLA_LEXERS)
+    if(syntax_lexers AND NOT syntax_lexers STREQUAL "ALL")
+        foreach(syntax_required_lexer IN ITEMS CPP PYTHON JSON CMAKE RUST NULL)
+            if(NOT syntax_required_lexer IN_LIST syntax_lexers)
+                message(FATAL_ERROR
+                    "ScintillaQuick::Syntax needs the ${syntax_required_lexer} Lexilla source; "
+                    "add it to SCINTILLAQUICK_LEXILLA_LEXERS or use ALL")
+            endif()
+        endforeach()
+    endif()
 
     set(syntax_source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/scintillaquick_syntax.cpp")
     if(NOT EXISTS "${syntax_source}")

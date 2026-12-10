@@ -6,6 +6,7 @@
 #include "scintillaquick_text_encoding.h"
 
 #include <QFontMetricsF>
+#include <QCursor>
 #include <QHoverEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -178,6 +179,8 @@ class ScintillaQuick_item::Find_panel final : public QQuickItem
     {
         setAcceptedMouseButtons(Qt::LeftButton);
         setAcceptHoverEvents(true);
+        // Buttons and padding should not inherit the source's I-beam.
+        setCursor(QCursor(Qt::ArrowCursor));
         setClip(true);
         setFlag(QQuickItem::ItemHasContents, true);
         setZ(2000.0);
@@ -295,6 +298,14 @@ class ScintillaQuick_item::Find_panel final : public QQuickItem
         refresh_field_state(m_find_field, m_find_visual);
         refresh_field_state(m_replace_field, m_replace_visual);
         update();
+    }
+
+    void clearFieldFocus(Qt::FocusReason reason)
+    {
+        // Focusing the owning scope alone returns keys to the field, even
+        // after a source click or after the panel has been hidden.
+        m_find_field->setFocus(false, reason);
+        m_replace_field->setFocus(false, reason);
     }
 
     QSGNode* updatePaintNode(QSGNode* old_node, UpdatePaintNodeData*) override
@@ -516,7 +527,9 @@ class ScintillaQuick_item::Find_panel final : public QQuickItem
     void sync_field_text(Find_field* field, const Field_visual_state& state, const QString& text)
     {
         if (state.text != text) {
-            field->setProperty("text", text);
+            // Synchronizing a search value must not take keyboard focus from
+            // the document or the other field, including while hidden.
+            field->set_text(text, true, false);
         }
     }
 
@@ -805,6 +818,13 @@ void ScintillaQuick_item::updateFindPanelGeometry()
     m_find_panel->setY(std::max<qreal>(0.0, height() - m_find_panel->height()));
 }
 
+void ScintillaQuick_item::clear_find_field_focus(Qt::FocusReason reason)
+{
+    if (m_find_panel) {
+        m_find_panel->clearFieldFocus(reason);
+    }
+}
+
 bool ScintillaQuick_item::findPanelVisible() const
 {
     return m_find_panel_visible;
@@ -828,6 +848,7 @@ void ScintillaQuick_item::setFindPanelVisible(bool visible)
         m_find_panel->focusFindField();
     }
     else if (m_find_panel) {
+        clear_find_field_focus(Qt::ShortcutFocusReason);
         m_find_panel->setVisible(false);
         forceActiveFocus(Qt::ShortcutFocusReason);
     }

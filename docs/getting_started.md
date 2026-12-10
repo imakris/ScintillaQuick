@@ -137,7 +137,8 @@ ScintillaQuick does not require Lexilla. Applications that use lexers can call
 `scintillaquick_add_lexilla()` after adding the ScintillaQuick subproject or finding
 its installed package, then link `Lexilla::Lexilla`. The helper reuses an existing
 target. Otherwise, it builds a supplied source checkout; with no source path, it
-tries an installed Lexilla package before fetching upstream `master`. Source
+tries an installed Lexilla package before fetching the pinned Lexilla 5.6.0
+commit `c7e25ae29a13382829463c4905a8a5c3874688ef`. Source
 builds use ScintillaQuick's public Scintilla headers and require Git to apply
 the C++ documentation lexer patch to a build-local copy.
 
@@ -148,6 +149,25 @@ to create the target.
 The helper installs a separate `Lexilla` CMake package alongside ScintillaQuick
 when it builds Lexilla; installed applications can use
 `find_package(Lexilla CONFIG REQUIRED)` directly.
+
+Source builds compile all lexers by default. For WebAssembly and other
+size-sensitive applications, select the lexer source names (the part between
+`Lex` and `.cxx`, case-insensitive):
+
+```bash
+cmake -S . -B build -DSCINTILLAQUICK_BUILD_SYNTAX=ON \
+  '-DSCINTILLAQUICK_LEXILLA_LEXERS=CPP;Python;JSON;Cmake;Rust'
+```
+
+`Null` is always included for plain text. This selection supplies every language
+used by the default syntax companion; requesting that companion with a narrower
+selection fails at configuration with the missing source name. Core-only hosts
+using `scintillaquick_add_lexilla()` may select other subsets. Use `ALL` to retain
+the complete catalogue. Some source files implement several lexer variants, so
+selecting `CPP` also includes its case-insensitive variant. The helper filters
+upstream's catalogue in the build tree and keeps its lexer implementations and
+entry points unchanged. Selection does not alter a parent-provided or installed
+`Lexilla::Lexilla`; pass a source checkout when a specific selection is required.
 
 ## Default Document Syntax
 

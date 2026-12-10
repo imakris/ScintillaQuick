@@ -279,6 +279,10 @@ public:
     // observers may see unstyled text; their own styling requests still run.
     void set_text_deferred_styling(const QString& text);
 
+    // Paste text already obtained by the host, without rewriting the system
+    // clipboard. An empty result leaves the selection intact.
+    void paste_text(const QString& text);
+
     // The handler receives normalized replacements before the document changes.
     // It covers stream selections without virtual space, ordinary typing and
     // deletion (including overtype), stream clipboard and text-drop operations,
@@ -607,7 +611,7 @@ private:
     const Ime_query_context* ime_query_context() const;
     QString getText() const;
     void setText(const QString& txt);
-    void set_text(const QString& text, bool colourise);
+    void set_text(const QString& text, bool colourise, bool take_focus);
     QFont getFont() const { return m_font; }
     void setFont(const QFont& newFont);
     void setStylesFont(const QFont& f, int style);
@@ -701,6 +705,7 @@ private:
     bool stream_paste_replacement(
         const QMimeData*                mime_data,
         ScintillaQuick_edit_replacement& replacement) const;
+    void paste_supplied_or_primary(const QMimeData* supplied);
     bool document_edit_message(unsigned int i_message) const;
     std::uint64_t edit_transaction_id();
     void begin_edit_transaction();
@@ -821,6 +826,7 @@ private:
     void syncQuickViewProperties();
     void ensureFindPanel();
     void updateFindPanelGeometry();
+    void clear_find_field_focus(Qt::FocusReason reason);
     bool handle_find_navigation_key(QKeyEvent* event);
     bool find_in_direction(bool backwards);
 

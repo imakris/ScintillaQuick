@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@TITLE@</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme:dark; font:14px "Logonomic UI","Arial Narrow",sans-serif; background:#181818; color:#e6e6e6;
+    --window:#181818; --panel:#202020; --panel-alt:#292929; --editor:#1f1f1f; --text:#e6e6e6; --strong:#e6e6e6;
+    --control:#2c2c2c; --border:#404040; --hover:#505050; --pressed:#434343; --accent:#8094b0; --disabled:#858585 }
+* { box-sizing:border-box }
+body { margin:0; height:100vh; display:flex; flex-direction:column; overflow:hidden }
+header { padding:14px 20px 11px; border-bottom:1px solid var(--border); background:var(--panel); color:var(--strong) }
+h1 { margin:0 0 4px; font-size:19px; font-weight:650; letter-spacing:.2px }
+header p { margin:0; color:var(--text); font-size:14px }
+.subtitle { font-weight:400; color:var(--accent) }
+nav { display:flex; flex-wrap:wrap; gap:7px; align-items:center; padding:10px 16px; background:var(--panel-alt); color:var(--strong) }
+button,input { font:inherit; border:1px solid var(--border); border-radius:4px; background:var(--control); color:inherit; padding:6px 9px; accent-color:var(--accent) }
+button { cursor:pointer } button:hover { background:var(--hover) } button:active { background:var(--pressed) }
+button:disabled { color:var(--disabled); cursor:default }
+button:focus-visible { outline:2px solid var(--accent) }
+label { display:flex; align-items:center; gap:6px }
+#workspace { position:relative; flex:1; min-height:0; background:var(--editor) }
+#screen { position:absolute; inset:0; overflow:hidden }
+footer { display:flex; flex-wrap:wrap; gap:16px; padding:8px 18px; color:var(--text); background:var(--panel); font-size:14px }
+#status { position:absolute; inset:0; display:grid; place-items:center; z-index:10; background:var(--editor) }
+#status[hidden] { display:none }
+#file { display:none }
+.grow { flex:1 }
+details { position:relative } details[open] { max-height:30vh; overflow:auto }
+summary { cursor:pointer } pre { white-space:pre-wrap }
+body.light { color-scheme:light; background:#e1e7ea; color:#6d6f72;
+    --window:#e1e7ea; --panel:#e1e7ea; --panel-alt:#bdc0c3; --editor:#ffffff; --text:#6d6f72; --strong:#000000;
+    --control:#cbd3d6; --border:#d0d0d0; --hover:#dadaef; --pressed:#babfcf; --accent:#638ceb; --disabled:#808080 }
+</style>
+</head>
+<body>
+<header><h1>ScintillaQuick <span class="subtitle">/ browser editor</span></h1>
+<p>Open a file or choose an example. Edit, search, and save it locally.</p></header>
+<nav aria-label="Editor controls">
+<button id="open">Open file…</button><input id="file" type="file" accept="text/*,.cpp,.h,.py,.json,.cmake,.rs,.txt,.md,.js,.vnm_log,.vnm_chat">
+<button id="save" title="Download a copy (Ctrl+S)">Download</button><button id="large">20,000 lines</button>
+<span class="grow"></span>
+<button id="undo">Undo</button><button id="redo">Redo</button>
+<button id="copy">Copy</button><button id="cut">Cut</button><button id="paste">Paste</button>
+<button id="find">Find / replace</button><button id="theme">Light theme</button>
+<button id="openfont">Load font…</button><input id="fontfile" type="file" accept=".ttf,.otf" hidden>
+<label><input id="wrap" type="checkbox">Wrap</label><button id="fold">Fold</button><button id="unfold">Unfold</button>
+</nav>
+<main id="workspace"><div id="screen"></div><div id="status" role="status">Loading editor…</div></main>
+<footer><span id="document">Starting…</span><span id="message" role="status">Ctrl+F find · Ctrl+H replace · Ctrl+Z undo · Ctrl+Y redo</span>
+<details><summary>About / licenses</summary><p>Ubuntu Sans Mono derivative vnm and Roboto Condensed match Logonomic's code and interface fonts. Load a local TTF or OTF for scripts outside the bundled fonts' coverage, including CJK. Files stay on this device. The editor uses ScintillaQuick and Lexilla.</p><pre>@NOTICES@</pre></details></footer>
+<noscript>Enable JavaScript to run this editor.</noscript>
+@BOOTSTRAP@
+<script>
+const $ = id => document.getElementById(id);
+let module, current, refreshPending = false;
+function command(request) {
+    const result = JSON.parse(module.editorCommand(JSON.stringify(request)));
+    if (result.error) throw new Error(result.error);
+    current = result;
+    const lexer = result.lexer && result.lexer !== 'null' ? result.lexer : 'plain text';
+    $('document').textContent = `${result.filename} · ${result.lines.toLocaleString()} ${result.lines === 1 ? 'line' : 'lines'} · ${result.bytes.toLocaleString()} UTF-8 bytes · ${lexer}${result.modified ? ' · modified' : ''}`;
+    $('undo').disabled = !result.canUndo; $('redo').disabled = !result.canRedo;
+    return result;
+}
+function scheduleRefresh() {
+    if (refreshPending) return;
+    refreshPending = true;
+    requestAnimationFrame(() => { refreshPending = false; command({action:'state'}); });
+}
+function download() {
+    const result = command({action:'text'});
+    const url = URL.createObjectURL(new Blob([result.text],{type:'text/plain;charset=utf-8'}));
+    const link = document.createElement('a'); link.href=url; link.download=result.filename; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    // A browser can block or cancel the download. Only a confirmed write
+    // can advance a Scintilla save point, so retain the replacement guard.
+    focusEditor();
+}
+function report(error) { $('message').textContent = error.message || String(error); console.error(error); }
+function focusEditor() { command({action:'focus'}); }
+function replaceDocument(request) {
+    if (command({action:'state'}).modified && !confirm('Replace the current document? Download it first to keep your edits.')) {
+        focusEditor();
+        return;
+    }
+    command(request); focusEditor();
+}
+function actionButton(id, request) { $(id).onclick = () => { try { command(request); focusEditor(); } catch(error) { report(error); } }; }
+async function start() {
+    try {
+        module = await loadQtDemo({screen:$('screen'),status:$('status'),textInput:true});
+        window.editorDemo = {command, scheduleRefresh, download,
+            openSample: index => replaceDocument({action:'sample',index})};
+        const uiFont = command({action:'uiFont'});
+        const face = new FontFace('Logonomic UI',`url(data:font/ttf;base64,${uiFont.data})`);
+        document.fonts.add(await face.load());
+        $('openfont').onclick = () => $('fontfile').click();
+        $('fontfile').onchange = async () => {
+            try {
+                const file=$('fontfile').files[0]; if(!file) return;
+                const bytes=new Uint8Array(await file.arrayBuffer());
+                let binary=''; for(let i=0;i<bytes.length;i+=32768) binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+                command({action:'loadFont',data:btoa(binary)});
+                focusEditor();
+            } catch(error) { $('message').textContent=error.message; }
+            $('fontfile').value='';
+        };
+        $('large').onclick = () => replaceDocument({action:'large',lines:20000});
+        $('open').onclick = () => $('file').click();
+        $('file').onchange = async () => {
+            try {
+                const file = $('file').files[0]; if (!file) return;
+                const text = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+                if (text.includes('\0')) throw new Error('This text demo does not load files containing NUL bytes.');
+                replaceDocument({action:'load',filename:file.name,text});
+            } catch(error) { $('message').textContent = 'Open a valid UTF-8 text file: '+error.message; }
+            $('file').value = '';
+        };
+        $('save').onclick = download;
+        actionButton('undo',{action:'undo'}); actionButton('redo',{action:'redo'});
+        actionButton('copy',{action:'copy'}); actionButton('cut',{action:'cut'});
+        $('paste').onclick = async () => {
+            try {
+                const target=command({action:'state'});
+                const text=await navigator.clipboard.readText();
+                const now=command({action:'state'});
+                if (!text || now.revision!==target.revision || now.filename!==target.filename ||
+                    now.anchor!==target.anchor || now.caret!==target.caret) {
+                    $('message').textContent = text ? 'Paste canceled because the destination changed.' : 'Clipboard contains no text.';
+                    if (document.activeElement === $('paste')) focusEditor();
+                    return;
+                }
+                command({action:'paste',text}); focusEditor();
+            } catch(error) {
+                $('message').textContent='Clipboard access was not granted. '+error.message;
+                if (document.activeElement === $('paste')) focusEditor();
+            }
+        };
+        actionButton('find',{action:'findPanel',replace:true});
+        actionButton('fold',{action:'fold',expanded:false}); actionButton('unfold',{action:'fold',expanded:true});
+        $('theme').onclick = () => {
+            const dark = !current.dark; command({action:'theme',dark});
+            document.body.classList.toggle('light',!dark); $('theme').textContent = dark?'Light theme':'Dark theme'; focusEditor();
+        };
+        $('wrap').onchange = () => { command({action:'wrap',enabled:$('wrap').checked}); focusEditor(); };
+        window.addEventListener('beforeunload',event => { if(module && command({action:'state'}).modified) { event.preventDefault(); event.returnValue=''; } });
+        focusEditor();
+        window.editorDemoReady=true;
+    } catch(error) { report(error); }
+}
+start();
+</script>
+</body>
+</html>

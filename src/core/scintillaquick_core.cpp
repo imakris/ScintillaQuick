@@ -795,7 +795,9 @@ bool ScintillaQuick_core::ModifyScrollBars(Sci::Line nMax, Sci::Line nPage)
     }
 
     int h_new_page = GetTextRectangle().Width();
-    int h_new_max  = (scrollWidth > h_new_page) ? scrollWidth - h_new_page : 0;
+    // Scintilla retains the measured line width while wrapping, but disables
+    // horizontal scrolling. Expose the range the view can actually traverse.
+    int h_new_max  = !Wrapping() && scrollWidth > h_new_page ? scrollWidth - h_new_page : 0;
     if (m_h_max != h_new_max || m_h_page != h_new_page) {
         m_h_max  = h_new_max;
         m_h_page = h_new_page;
@@ -848,10 +850,8 @@ void ScintillaQuick_core::CopyToClipboard(const SelectionText& selected_text)
     CopyToModeClipboard(selected_text, QClipboard::Clipboard);
 }
 
-void ScintillaQuick_core::PasteFromMode(QClipboard::Mode clipboard_mode)
+void ScintillaQuick_core::PasteFromMimeData(const QMimeData* mime_data)
 {
-    QClipboard* clipboard      = QGuiApplication::clipboard();
-    const QMimeData* mime_data = clipboard->mimeData(clipboard_mode);
     // An unsupported clipboard must not turn paste into selection deletion.
     if (!mime_data || !mime_data->hasText()) {
         return;
@@ -859,8 +859,7 @@ void ScintillaQuick_core::PasteFromMode(QClipboard::Mode clipboard_mode)
     bool is_rectangular        = is_rectangular_in_mime(mime_data);
     bool is_line               = SelectionEmpty() && is_line_cut_copy_in_mime(
         mime_data, m_owner->cross_platform_line_copy_enabled());
-    QString text               = clipboard->text(clipboard_mode);
-    QByteArray utext           = BytesForDocument(text);
+    QByteArray utext           = BytesForDocument(mime_data->text());
     utext.replace('\0', ' ');
 
     UndoGroup ug(pdoc);
@@ -872,7 +871,7 @@ void ScintillaQuick_core::PasteFromMode(QClipboard::Mode clipboard_mode)
 
 void ScintillaQuick_core::Paste()
 {
-    PasteFromMode(QClipboard::Clipboard);
+    PasteFromMimeData(QGuiApplication::clipboard()->mimeData());
 }
 
 bool ScintillaQuick_core::CanPaste()

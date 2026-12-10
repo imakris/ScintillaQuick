@@ -74,6 +74,7 @@ QCache<quintptr, Published_preview>& hidden_previews()
     return cache;
 }
 
+#if QT_CONFIG(thread)
 class Preview_thread : public QThread
 {
 public:
@@ -102,6 +103,7 @@ QThread* raster_thread()
     }
     return thread;
 }
+#endif
 
 QColor native_color(sptr_t value)
 {
@@ -273,8 +275,16 @@ public:
         m_timer.setSingleShot(true);
         m_bookmark_timer.setSingleShot(true);
         m_occurrence_timer.setSingleShot(true);
+#if QT_CONFIG(thread)
         m_worker->moveToThread(raster_thread());
         QObject::connect(m_worker->thread(), &QThread::finished, m_worker, &QObject::deleteLater);
+#else
+        // Threadless Qt (including single-threaded WebAssembly) keeps the same
+        // bounded capture/raster pipeline on the GUI event loop. Its explicit
+        // queued calls still yield between chunks; parenting also cancels queued
+        // work if the preview is destroyed before the next event-loop turn.
+        m_worker->setParent(m_owner);
+#endif
         QObject::connect(&m_bookmark_timer, &QTimer::timeout, m_owner, [this] { reduce_bookmarks(); });
         QObject::connect(&m_occurrence_timer, &QTimer::timeout, m_owner, [this] { reduce_occurrences(); });
     }
@@ -778,6 +788,8 @@ void ScintillaQuick_source_preview::set_editor(ScintillaQuick_item* editor)
             connect(editor, &ScintillaQuick_item::zoom,
                 this, &ScintillaQuick_source_preview::refresh_style),
             connect(editor, &ScintillaQuick_item::vertical_scroll_value_changed,
+                this, &ScintillaQuick_source_preview::update_viewport),
+            connect(editor, &ScintillaQuick_item::vertical_scroll_max_changed,
                 this, &ScintillaQuick_source_preview::update_viewport),
             connect(editor, &ScintillaQuick_item::vertical_scroll_page_changed,
                 this, &ScintillaQuick_source_preview::update_viewport),

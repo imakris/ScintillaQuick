@@ -16,10 +16,18 @@ option(SCINTILLAQUICK_BUILD_EXAMPLES
     "Build the example applications (scintillaquick_minimal_editor)" OFF)
 option(SCINTILLAQUICK_BUILD_BENCHMARKS
     "Build the embedded-editor and source-preview benchmark applications" OFF)
+set(scintillaquick_default_native_tests ON)
+if(EMSCRIPTEN)
+    set(scintillaquick_default_native_tests OFF)
+endif()
 option(SCINTILLAQUICK_BUILD_TESTS
-    "Build the test suite (gated on BUILD_TESTING as well)" ON)
+    "Build the native test suite (gated on BUILD_TESTING as well)" ${scintillaquick_default_native_tests})
 option(SCINTILLAQUICK_BUILD_SYNTAX
     "Build the optional default syntax companion" OFF)
+option(SCINTILLAQUICK_BUILD_BROWSER_DEMO
+    "Build the standalone Qt Quick editor used by the browser demo" OFF)
+option(SCINTILLAQUICK_BUILD_BROWSER_TESTS
+    "Build asynchronous tests for execution in a WebAssembly browser" OFF)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -92,6 +100,12 @@ target_compile_definitions(
         _CRT_SECURE_NO_DEPRECATE=1)
 target_link_libraries(scintillaquick_scintilla_objects
     PUBLIC Qt6::Core Qt6::Gui)
+if(EMSCRIPTEN)
+    # wasm32 has 32-bit int and ptrdiff_t, but ptrdiff_t is long, not int.
+    # Use Scintilla's existing switch for the additional RunStyles instances.
+    target_compile_definitions(scintillaquick_scintilla_objects PRIVATE
+        PTRDIFF_DOESNT_ALIAS_INT=1)
+endif()
 if(MSVC)
     target_compile_options(scintillaquick_scintilla_objects PRIVATE /FS)
 endif()
@@ -207,9 +221,16 @@ if(SCINTILLAQUICK_BUILD_EXAMPLES)
         Qt6 ${scintillaquick_qt6_minimum_version} REQUIRED
         COMPONENTS QuickControls2)
 
-    add_executable(
+    qt_add_executable(
         scintillaquick_minimal_editor
         examples/minimal_editor/main.cpp)
+
+    if(EMSCRIPTEN)
+        qt_add_resources(scintillaquick_minimal_editor minimal_font
+            PREFIX "/" FILES fonts/Cousine/Cousine-Regular.ttf)
+        qt_import_plugins(scintillaquick_minimal_editor
+            EXCLUDE_BY_TYPE imageformats iconengines)
+    endif()
 
     target_include_directories(
         scintillaquick_minimal_editor
@@ -255,6 +276,80 @@ endif()
 
 if(SCINTILLAQUICK_BUILD_SYNTAX)
     scintillaquick_add_syntax()
+endif()
+
+if(SCINTILLAQUICK_BUILD_BROWSER_DEMO)
+    find_package(Qt6 ${scintillaquick_qt6_minimum_version} REQUIRED COMPONENTS QuickControls2)
+    qt_add_executable(scintillaquick_browser_editor
+        examples/browser_editor/main.cpp)
+    target_link_libraries(scintillaquick_browser_editor PRIVATE
+        ScintillaQuick::ScintillaQuick Qt6::Quick Qt6::Qml Qt6::QuickControls2)
+    # Hosts can supply their existing horizontal Qt Quick control directly.
+    # Standalone builds use Qt's Basic ScrollBar. Both use the same C++ preview.
+    set(SCINTILLAQUICK_BROWSER_SCROLLBAR_QML "" CACHE FILEPATH
+        "Optional host EditorScrollBar.qml for the demo's horizontal scrollbar")
+    set(demo_scrollbar "${SCINTILLAQUICK_BROWSER_SCROLLBAR_QML}")
+    if(NOT demo_scrollbar)
+        set(demo_scrollbar "${CMAKE_CURRENT_SOURCE_DIR}/examples/browser_editor/BasicScrollBar.qml")
+    elseif(NOT EXISTS "${demo_scrollbar}")
+        message(FATAL_ERROR "Cannot find SCINTILLAQUICK_BROWSER_SCROLLBAR_QML: ${demo_scrollbar}")
+    endif()
+    set_source_files_properties("${demo_scrollbar}" PROPERTIES QT_RESOURCE_ALIAS "EditorScrollBar.qml")
+    set_source_files_properties(examples/browser_editor/EditorView.qml PROPERTIES QT_RESOURCE_ALIAS "EditorView.qml")
+    qt_add_resources(scintillaquick_browser_editor demo_view PREFIX "/editor"
+        FILES examples/browser_editor/EditorView.qml "${demo_scrollbar}")
+    if(SCINTILLAQUICK_BUILD_SYNTAX)
+        target_link_libraries(scintillaquick_browser_editor PRIVATE ScintillaQuick::Syntax)
+        target_compile_definitions(scintillaquick_browser_editor PRIVATE
+            SCINTILLAQUICK_DEMO_SYNTAX=1)
+    endif()
+    set(SCINTILLAQUICK_BROWSER_TEXT_PROVIDER "" CACHE PATH
+        "Optional host source directory providing BrowserText and browser_text.h")
+    if(SCINTILLAQUICK_BROWSER_TEXT_PROVIDER)
+        if(NOT SCINTILLAQUICK_BUILD_SYNTAX)
+            message(FATAL_ERROR "The browser text provider requires SCINTILLAQUICK_BUILD_SYNTAX")
+        endif()
+        add_subdirectory("${SCINTILLAQUICK_BROWSER_TEXT_PROVIDER}" browser_text)
+        target_link_libraries(scintillaquick_browser_editor PRIVATE BrowserText)
+        target_compile_definitions(scintillaquick_browser_editor PRIVATE SCINTILLAQUICK_DEMO_HOST_TEXT=1)
+    endif()
+    set(SCINTILLAQUICK_BROWSER_COMBO_PROVIDER "" CACHE FILEPATH
+        "Optional host CMake file supplying BrowserCombo.qml to the demo")
+    if(SCINTILLAQUICK_BROWSER_COMBO_PROVIDER)
+        include("${SCINTILLAQUICK_BROWSER_COMBO_PROVIDER}")
+        browser_add_combo(scintillaquick_browser_editor)
+    else()
+        set_source_files_properties(examples/browser_editor/BasicCombo.qml PROPERTIES QT_RESOURCE_ALIAS "BrowserCombo.qml")
+        qt_add_resources(scintillaquick_browser_editor demo_combo PREFIX "/editor"
+            FILES examples/browser_editor/BasicCombo.qml)
+    endif()
+    # Match Logonomic's code and UI fonts. These resources belong only to the
+    # standalone demo; consumers remain free to provide their own fonts.
+    qt_add_resources(scintillaquick_browser_editor demo_font
+        PREFIX "/" FILES
+            fonts/Logonomic/UbuntuSansMonoDerivativeVnm-Regular.ttf
+            fonts/Logonomic/RobotoCondensed-Regular.ttf)
+    if(EMSCRIPTEN)
+        # Only the Basic style is used. Auto-scanning generic Controls imports
+        # otherwise brings in every optional platform style.
+        set_target_properties(scintillaquick_browser_editor PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+        target_link_libraries(scintillaquick_browser_editor PRIVATE
+            Qt6::qtquick2plugin Qt6::qtquickcontrols2plugin Qt6::qtquickcontrols2basicstyleplugin)
+        # These text-only examples do not decode images. Keep application
+        # plugin selection out of the embeddable component target.
+        qt_import_plugins(scintillaquick_browser_editor
+            EXCLUDE_BY_TYPE imageformats iconengines)
+    endif()
+endif()
+
+if(EMSCRIPTEN AND SCINTILLAQUICK_BUILD_BROWSER_TESTS)
+    qt_add_executable(scintillaquick_wasm_preview_test tests/wasm_preview/main.cpp)
+    target_include_directories(scintillaquick_wasm_preview_test PRIVATE
+        tests/support examples/common src/core src/platform src/render)
+    target_link_libraries(scintillaquick_wasm_preview_test PRIVATE
+        ScintillaQuick::ScintillaQuick Qt6::Quick)
+    qt_add_resources(scintillaquick_wasm_preview_test preview_font
+        PREFIX "/" FILES fonts/Cousine/Cousine-Regular.ttf)
 endif()
 
 if(BUILD_TESTING AND SCINTILLAQUICK_BUILD_TESTS)

@@ -24,6 +24,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QHoverEvent>
 #include <QInputMethod>
 #include <QMetaMethod>
 #include <QMetaType>
@@ -482,6 +483,7 @@ ScintillaQuick_item::ScintillaQuick_item(QQuickItem* parent)
     m_find_panel_font = QGuiApplication::font();
 
     setAcceptedMouseButtons(Qt::AllButtons);
+    setAcceptHoverEvents(true);
     setAcceptTouchEvents(true);
     setFlag(QQuickItem::ItemAcceptsInputMethod, true);
     setFlag(QQuickItem::ItemIsFocusScope, true);
@@ -990,6 +992,50 @@ bool ScintillaQuick_item::stream_paste_replacement(
     return true;
 }
 
+void ScintillaQuick_item::paste_text(const QString& text)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+    QMimeData data;
+    data.setText(QString(text).replace(QChar::Null, QLatin1Char(' ')));
+    with_property_batch([&] { paste_supplied_or_primary(&data); });
+}
+
+void ScintillaQuick_item::paste_supplied_or_primary(const QMimeData* supplied)
+{
+    // A declining edit handler can replace the primary selection. Reacquire
+    // its borrowed MIME data before passing it to the native paste operation.
+    const auto data = [supplied] {
+        return supplied ? supplied : QGuiApplication::clipboard()->mimeData(QClipboard::Selection);
+    };
+    if (m_evaluating_edit_handler > 0) {
+        dispatch_scintilla_message_raw(SCI_SETSTATUS, static_cast<uptr_t>(Status::Failure), 0);
+        return;
+    }
+    auto disposition = ScintillaQuick_edit_disposition::DECLINED;
+    if (m_applying_handled_edit == 0 && edit_handler_active()) {
+        ScintillaQuick_edit_replacement replacement;
+        if (!stream_paste_replacement(data(), replacement)) {
+            dispatch_scintilla_message_raw(SCI_SETSTATUS, static_cast<uptr_t>(Status::Failure), 0);
+            return;
+        }
+        disposition = dispatch_edit(std::move(replacement));
+        if (disposition == ScintillaQuick_edit_disposition::REJECTED) {
+            return;
+        }
+    }
+    if (disposition == ScintillaQuick_edit_disposition::DECLINED && !m_core->pdoc->IsReadOnly()) {
+        m_core->PasteFromMimeData(data());
+        // SCI_PASTE also updates the column used by Up and Down.
+        if (supplied && m_core->caretSticky != CaretSticky::On) {
+            m_core->SetLastXChosen();
+        }
+    }
+    cursorChangedUpdateMarker();
+    request_scene_graph_update(true, true, false);
+}
+
 bool ScintillaQuick_item::document_edit_message(unsigned int i_message) const
 {
     switch (i_message) {
@@ -1376,6 +1422,13 @@ bool ScintillaQuick_item::event(QEvent* event)
         return true;
     }
 
+    if (event->type() == QEvent::HoverEnter || event->type() == QEvent::HoverMove) {
+        // Set the ordinary margin/text cursor before dispatch. A host's
+        // hover handler can still choose a hand for actionable margin rows.
+        update_margin_text_cursor(static_cast<QHoverEvent*>(event)->position(), false);
+        return QQuickItem::event(event);
+    }
+
     // Events drive m_core directly, bypassing send(); the batch coalesces
     // property signals across the complete event dispatch (including the
     // key-press branch below and the handlers QQuickItem::event() invokes).
@@ -1722,6 +1775,7 @@ void ScintillaQuick_item::mousePressEvent(QMouseEvent * event)
     emit buttonPressed(event);
 
     auto finish_consumed_press = [this, event]() {
+        clear_find_field_focus(Qt::MouseFocusReason);
         forceActiveFocus();
         emit enableScrollViewInteraction(false);
         event->setAccepted(true);
@@ -1734,41 +1788,23 @@ void ScintillaQuick_item::mousePressEvent(QMouseEvent * event)
             pos, false, false, m_core->UserVirtualSpace());
         m_core->sel.Clear();
         m_core->SetSelection(selPos, selPos);
-        if (edit_handler_active()) {
-            ScintillaQuick_edit_replacement replacement;
-            const QMimeData* mime_data =
-                QGuiApplication::clipboard()->mimeData(QClipboard::Selection);
-            if (!stream_paste_replacement(mime_data, replacement)) {
-                dispatch_scintilla_message_raw(
-                    SCI_SETSTATUS,
-                    static_cast<uptr_t>(Status::Failure),
-                    0);
-                finish_consumed_press();
-                return;
-            }
-            const ScintillaQuick_edit_disposition disposition =
-                dispatch_edit(std::move(replacement));
-            if (disposition != ScintillaQuick_edit_disposition::DECLINED) {
-                if (disposition == ScintillaQuick_edit_disposition::HANDLED) {
-                    cursorChangedUpdateMarker();
-                    request_scene_graph_update(true, true, false);
-                }
-                finish_consumed_press();
-                return;
-            }
-        }
-        m_core->PasteFromMode(QClipboard::Selection);
-        cursorChangedUpdateMarker();
-        request_scene_graph_update(true, true, false);
+        paste_supplied_or_primary(nullptr);
         finish_consumed_press();
         return;
     }
 
     if (event->button() == Qt::LeftButton) {
+        // Scintilla consumes automatic fold clicks without a MarginClick
+        // notification. Refresh the cached rows and markers even when the
+        // scroll position stays fixed. Ordinary clicks only need overlays.
+        const int margin = FlagSet(m_core->foldAutomatic, AutomaticFold::Click)
+            ? m_core->vs.MarginFromLocation(pos) : -1;
+        const bool fold_click = margin >= 0 && m_core->vs.ms[margin].sensitive &&
+            m_core->vs.ms[margin].ShowsFolding();
         m_core->ButtonDownWithModifiers(pos, m_elapsed_timer.elapsed(), ModifiersOfMouse());
 
         cursorChangedUpdateMarker();
-        request_scene_graph_update(false, false, false);
+        request_scene_graph_update(fold_click, fold_click, false);
     }
 
     if (event->button() == Qt::RightButton) {
@@ -3420,15 +3456,15 @@ QString ScintillaQuick_item::getText() const
 
 void ScintillaQuick_item::setText(const QString& txt)
 {
-    set_text(txt, true);
+    set_text(txt, true, true);
 }
 
 void ScintillaQuick_item::set_text_deferred_styling(const QString& text)
 {
-    set_text(text, false);
+    set_text(text, false, true);
 }
 
-void ScintillaQuick_item::set_text(const QString& text, bool colourise)
+void ScintillaQuick_item::set_text(const QString& text, bool colourise, bool take_focus)
 {
     // The batch keeps textChanged() coalesced until the complete setter has
     // finished, so observers never see the intermediate state between
@@ -3450,7 +3486,9 @@ void ScintillaQuick_item::set_text(const QString& text, bool colourise)
         if (colourise) {
             send(SCI_COLOURISE, 0, -1);
         }
-        setFocus(true);
+        if (take_focus) {
+            setFocus(true);
+        }
         syncQuickViewProperties();
     });
     // `textChanged()` flushes when the batch above closes.

@@ -1,5 +1,12 @@
 include_guard(GLOBAL)
 
+# ALL preserves the native catalogue. Size-sensitive applications can name the
+# Lex*.cxx stems, for example "CPP;Python;JSON;Cmake;Rust". Null is always kept
+# so unknown file types have a real plain-text lexer. A parent-provided or
+# installed Lexilla target already has its own catalogue and is used as-is.
+set(SCINTILLAQUICK_LEXILLA_LEXERS "ALL" CACHE STRING
+    "Lexilla lexer source names to build (ALL, or a semicolon-separated list)")
+
 # Consumers opt in to Lexilla; the editor itself has no lexer dependency.
 function(scintillaquick_add_lexilla)
     cmake_parse_arguments(PARSE_ARGV 0 lexilla "" "SOURCE_DIR" "")
@@ -21,7 +28,7 @@ function(scintillaquick_add_lexilla)
         include(FetchContent)
         FetchContent_Declare(lexilla
             GIT_REPOSITORY https://github.com/ScintillaOrg/lexilla.git
-            GIT_TAG master
+            GIT_TAG c7e25ae29a13382829463c4905a8a5c3874688ef # Lexilla 5.6.0
             GIT_SHALLOW FALSE)
         FetchContent_GetProperties(lexilla)
         if(NOT lexilla_POPULATED)
@@ -84,15 +91,77 @@ function(scintillaquick_add_lexilla)
     if(lexilla_stale_inputs)
         file(REMOVE ${lexilla_stale_inputs})
     endif()
-    file(GLOB lexilla_sources CONFIGURE_DEPENDS
-        "${lexilla_build_source_dir}/lexlib/*.cxx"
+    file(GLOB lexilla_library_sources CONFIGURE_DEPENDS
+        "${lexilla_build_source_dir}/lexlib/*.cxx")
+    file(GLOB lexilla_all_lexer_sources CONFIGURE_DEPENDS
         "${lexilla_build_source_dir}/lexers/*.cxx")
+    string(TOUPPER "${SCINTILLAQUICK_LEXILLA_LEXERS}" lexilla_requested)
+    if(lexilla_requested STREQUAL "ALL")
+        set(lexilla_lexer_sources ${lexilla_all_lexer_sources})
+        set(lexilla_selected ALL)
+    else()
+        if(NOT lexilla_requested OR "ALL" IN_LIST lexilla_requested)
+            message(FATAL_ERROR
+                "SCINTILLAQUICK_LEXILLA_LEXERS must be ALL or a nonempty list of Lex*.cxx stems")
+        endif()
+        list(APPEND lexilla_requested NULL)
+        list(REMOVE_DUPLICATES lexilla_requested)
+        set(lexilla_selected "")
+        set(lexilla_lexer_sources "")
+        set(lexilla_selected_modules "")
+        foreach(lexilla_source IN LISTS lexilla_all_lexer_sources)
+            get_filename_component(lexilla_name "${lexilla_source}" NAME_WE)
+            string(REGEX REPLACE "^Lex" "" lexilla_name "${lexilla_name}")
+            string(TOUPPER "${lexilla_name}" lexilla_name_upper)
+            if(lexilla_name_upper IN_LIST lexilla_requested)
+                list(APPEND lexilla_selected "${lexilla_name_upper}")
+                list(APPEND lexilla_lexer_sources "${lexilla_source}")
+                file(READ "${lexilla_source}" lexilla_source_text)
+                string(REGEX MATCHALL "LexerModule[ \t]+lm[A-Za-z0-9_]+[ \t]*\\("
+                    lexilla_module_declarations "${lexilla_source_text}")
+                if(NOT lexilla_module_declarations)
+                    message(FATAL_ERROR "No Lexilla modules found in ${lexilla_source}")
+                endif()
+                foreach(lexilla_declaration IN LISTS lexilla_module_declarations)
+                    string(REGEX MATCH "lm[A-Za-z0-9_]+" lexilla_module "${lexilla_declaration}")
+                    list(APPEND lexilla_selected_modules "${lexilla_module}")
+                endforeach()
+            endif()
+        endforeach()
+        foreach(lexilla_name IN LISTS lexilla_requested)
+            if(NOT lexilla_name IN_LIST lexilla_selected)
+                message(FATAL_ERROR "Unknown Lexilla lexer source name: ${lexilla_name}")
+            endif()
+        endforeach()
+
+        # Keep upstream's entry points and catalogue implementation. Only filter
+        # its generated list, otherwise it retains every lexer in a static link.
+        set(lexilla_catalogue_path "${lexilla_build_source_dir}/src/Lexilla.cxx")
+        file(READ "${lexilla_catalogue_path}" lexilla_catalogue)
+        string(REGEX MATCHALL "&lm[A-Za-z0-9_]+," lexilla_catalogue_entries "${lexilla_catalogue}")
+        foreach(lexilla_entry IN LISTS lexilla_catalogue_entries)
+            string(REGEX MATCH "lm[A-Za-z0-9_]+" lexilla_module "${lexilla_entry}")
+            if(NOT lexilla_module IN_LIST lexilla_selected_modules)
+                string(REPLACE "${lexilla_entry}" "" lexilla_catalogue "${lexilla_catalogue}")
+            endif()
+        endforeach()
+        foreach(lexilla_module IN LISTS lexilla_selected_modules)
+            if(NOT "&${lexilla_module}," IN_LIST lexilla_catalogue_entries)
+                message(FATAL_ERROR "Selected module ${lexilla_module} is missing from Lexilla's catalogue")
+            endif()
+        endforeach()
+        file(WRITE "${lexilla_catalogue_path}" "${lexilla_catalogue}")
+        message(STATUS "ScintillaQuick Lexilla selection: ${lexilla_selected}")
+    endif()
     add_library(scintillaquick_lexilla STATIC
-        "${lexilla_build_source_dir}/src/Lexilla.cxx" ${lexilla_sources})
+        "${lexilla_build_source_dir}/src/Lexilla.cxx"
+        ${lexilla_library_sources} ${lexilla_lexer_sources})
     add_library(Lexilla::Lexilla ALIAS scintillaquick_lexilla)
     set_target_properties(scintillaquick_lexilla PROPERTIES
         EXPORT_NAME Lexilla
         POSITION_INDEPENDENT_CODE ON
+        SCINTILLAQUICK_LEXILLA_LEXERS "${lexilla_selected}"
+        EXPORT_PROPERTIES SCINTILLAQUICK_LEXILLA_LEXERS
         SCINTILLAQUICK_LEXILLA_SOURCE_DIR "${lexilla_source_dir}")
     target_compile_features(scintillaquick_lexilla PUBLIC cxx_std_20)
     target_compile_definitions(scintillaquick_lexilla PRIVATE _CRT_SECURE_NO_DEPRECATE=1)
