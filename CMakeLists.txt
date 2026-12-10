@@ -313,6 +313,16 @@ if(SCINTILLAQUICK_BUILD_BROWSER_DEMO)
         target_link_libraries(scintillaquick_browser_editor PRIVATE BrowserText)
         target_compile_definitions(scintillaquick_browser_editor PRIVATE SCINTILLAQUICK_DEMO_HOST_TEXT=1)
     endif()
+    set(SCINTILLAQUICK_BROWSER_COMBO_PROVIDER "" CACHE FILEPATH
+        "Optional host CMake file supplying BrowserCombo.qml to the demo")
+    if(SCINTILLAQUICK_BROWSER_COMBO_PROVIDER)
+        include("${SCINTILLAQUICK_BROWSER_COMBO_PROVIDER}")
+        browser_add_combo(scintillaquick_browser_editor)
+    else()
+        set_source_files_properties(examples/browser_editor/BasicCombo.qml PROPERTIES QT_RESOURCE_ALIAS "BrowserCombo.qml")
+        qt_add_resources(scintillaquick_browser_editor demo_combo PREFIX "/editor"
+            FILES examples/browser_editor/BasicCombo.qml)
+    endif()
     # Match Logonomic's code and UI fonts. These resources belong only to the
     # standalone demo; consumers remain free to provide their own fonts.
     qt_add_resources(scintillaquick_browser_editor demo_font

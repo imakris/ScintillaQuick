@@ -40,6 +40,21 @@ public:
     using ScintillaQuick_item::ScintillaQuick_item;
     ScintillaQuick_occurrences occurrences{this};
 
+    Q_INVOKABLE void chooseFont(const QString& family, int size);
+    Q_INVOKABLE void requestExample(int index)
+    {
+#ifdef Q_OS_WASM
+        // Reuse the browser's unsaved-document confirmation after the
+        // ComboBox has finished dispatching the activation.
+        EM_ASM({
+            const index = $0;
+            queueMicrotask(() => window.editorDemo.openSample(index));
+        }, index);
+#else
+        Q_UNUSED(index)
+#endif
+    }
+
 protected:
     void keyPressEvent(QKeyEvent* event) override
     {
@@ -198,6 +213,20 @@ void apply_presentation()
     overview->refresh_style();
 }
 
+void BrowserEditor::chooseFont(const QString& family, int size)
+{
+    setProperty("font", pixel_font(family, std::clamp(size, 8, 32), true));
+    apply_presentation();
+}
+
+QStringList editor_fonts()
+{
+    auto families = QFontDatabase::families();
+    // A host may load an icon font for the controls.
+    families.removeIf([](const QString& family) { return family.startsWith("Font Awesome "); });
+    return families;
+}
+
 QJsonObject state(bool include_text = false)
 {
     const QFont font = editor->property("font").value<QFont>();
@@ -214,7 +243,7 @@ QJsonObject state(bool include_text = false)
         {"canRedo", editor->send(SCI_CANREDO) != 0},
         {"modified", editor->send(SCI_GETMODIFY) != 0},
         {"findVisible", editor->findPanelVisible()}, {"focused", editor->hasActiveFocus()},
-        {"width", editor->width()}, {"height", editor->height()},
+        {"width", editor->width()}, {"height", editor->height()}, {"top", editor->y()},
         {"verticalMax", editor->vertical_scroll_max()},
         {"horizontalMax", editor->horizontal_scroll_max()},
         {"dark", dark}, {"fontFamily", font.family()}, {"fontPixelSize", font.pixelSize()}
@@ -263,6 +292,7 @@ std::string command(const std::string& json)
         if (text.contains(QChar::Null))
             return R"({"error":"This text demo does not load files containing NUL bytes"})";
         filename = name;
+        editor->parentItem()->setProperty("exampleIndex", action == "sample" ? names.indexOf(name) : -1);
         editor->set_text_deferred_styling(text);
         editor->send(SCI_EMPTYUNDOBUFFER);
         editor->send(SCI_SETSAVEPOINT);
@@ -275,9 +305,8 @@ std::string command(const std::string& json)
         editor->parentItem()->setProperty("dark", dark);
         apply_presentation();
     } else if (action == "font") {
-        editor->setProperty("font", pixel_font(input.value("family").toString(mono_family),
-            std::clamp(input.value("size").toInt(editor_pixel_size), 8, 32), true));
-        apply_presentation();
+        editor->chooseFont(input.value("family").toString(mono_family),
+            input.value("size").toInt(editor_pixel_size));
     } else if (action == "wrap") {
         editor->send(SCI_SETWRAPMODE, input.value("enabled").toBool() ? SC_WRAP_WORD : SC_WRAP_NONE);
     } else if (action == "undo") {
@@ -302,7 +331,17 @@ std::string command(const std::string& json)
         // public input-method API, including when item focus did not change.
         QGuiApplication::inputMethod()->show();
     } else if (action == "fonts") {
-        extra["fonts"] = QJsonArray::fromStringList(QFontDatabase::families());
+        extra["fonts"] = QJsonArray::fromStringList(editor_fonts());
+    } else if (action == "combo") {
+        // Report the actual Qt geometry for pointer-driven browser tests.
+        if (auto* control = editor->parentItem()->findChild<QQuickItem*>(input.value("name").toString())) {
+            const auto rect = control->mapRectToScene(control->boundingRect());
+            extra["x"] = rect.center().x();
+            extra["y"] = rect.center().y();
+            extra["controlWidth"] = rect.width();
+            for (const char* property : {"currentIndex", "highlightedIndex", "displayText", "hovered", "down"})
+                extra[property] = QJsonValue::fromVariant(control->property(property));
+        }
     } else if (action == "presentation") {
         const QFontInfo source_font(editor->property("font").value<QFont>());
         const QFontInfo find_font(editor->findPanelFont());
@@ -325,16 +364,16 @@ std::string command(const std::string& json)
         const auto families = QFontDatabase::applicationFontFamilies(id);
         if (id < 0 || families.isEmpty()) extra["error"] = "Could not load this font";
         else {
-            editor->setProperty("font", pixel_font(families.first(),
-                std::clamp(input.value("size").toInt(editor_pixel_size), 8, 32), true));
-            apply_presentation();
+            editor->parentItem()->setProperty("fontFamilies", editor_fonts());
+            editor->chooseFont(families.first(),
+                input.value("size").toInt(editor->property("font").value<QFont>().pixelSize()));
             extra["family"] = families.first();
-            extra["fonts"] = QJsonArray::fromStringList(QFontDatabase::families());
+            extra["fonts"] = QJsonArray::fromStringList(editor_fonts());
         }
     } else if (action == "point") {
         const int position = input.value("position").toInt();
         extra["x"] = static_cast<int>(editor->send(SCI_POINTXFROMPOSITION, 0, position));
-        extra["y"] = static_cast<int>(editor->send(SCI_POINTYFROMPOSITION, 0, position));
+        extra["y"] = editor->y() + editor->send(SCI_POINTYFROMPOSITION, 0, position);
         extra["lineHeight"] = static_cast<int>(editor->send(SCI_TEXTHEIGHT, 0));
     } else if (action == "fold") {
         editor->send(SCI_FOLDALL, input.value("expanded").toBool() ? SC_FOLDACTION_EXPAND : SC_FOLDACTION_CONTRACT);
@@ -394,6 +433,7 @@ int main(int argc, char** argv)
     editor = window.rootObject()->findChild<BrowserEditor*>("document");
     overview = window.rootObject()->findChild<ScintillaQuick_source_preview*>("overview");
     if (!editor || !overview) qFatal("Editor view is incomplete");
+    window.rootObject()->setProperty("fontFamilies", editor_fonts());
     overview->set_occurrence_source(&editor->occurrences);
     QObject::connect(editor, &ScintillaQuick_item::doubleClick, editor, [] {
         editor->occurrences.highlight_selected_word(editor);

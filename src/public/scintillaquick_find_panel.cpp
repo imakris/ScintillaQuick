@@ -6,6 +6,7 @@
 #include "scintillaquick_text_encoding.h"
 
 #include <QFontMetricsF>
+#include <QCursor>
 #include <QHoverEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -178,6 +179,8 @@ class ScintillaQuick_item::Find_panel final : public QQuickItem
     {
         setAcceptedMouseButtons(Qt::LeftButton);
         setAcceptHoverEvents(true);
+        // Buttons and padding should not inherit the source's I-beam.
+        setCursor(QCursor(Qt::ArrowCursor));
         setClip(true);
         setFlag(QQuickItem::ItemHasContents, true);
         setZ(2000.0);

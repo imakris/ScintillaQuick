@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDropEvent>
 #include <QGuiApplication>
+#include <QHoverEvent>
 #include <QEventLoop>
 #include <QImage>
 #include <QInputMethodEvent>
@@ -113,6 +114,42 @@ void test_handler_absent_preserves_direct_edit()
     editor.setProperty("text", QStringLiteral("ac"));
     editor.sends(SCI_INSERTTEXT, 1, "b");
     SQ_EXPECT(text_of(editor) == QStringLiteral("abc"));
+}
+
+void test_cursor_tracks_hover_without_clicks()
+{
+    class Host_editor final : public ScintillaQuick_item
+    {
+        void hoverMoveEvent(QHoverEvent* event) override
+        {
+            if (event->position().x() < 5)
+                update_margin_text_cursor(event->position(), true);
+            ScintillaQuick_item::hoverMoveEvent(event);
+        }
+    } editor;
+    editor.setSize(QSizeF(640, 480));
+    editor.setProperty("text", QStringLiteral("example"));
+    editor.send(SCI_SETSEL, 1, 4);
+    editor.send(SCI_SETMARGINWIDTHN, 0, 32);
+    editor.send(SCI_SETMARGINWIDTHN, 1, 16);
+    editor.send(SCI_SETMARGINCURSORN, 1, SC_CURSORWAIT);
+    // Resolve the style and margin layout before the first pointer event.
+    SQ_EXPECT(editor.send(SCI_POINTXFROMPOSITION, 0, 0) >= 48);
+    SQ_EXPECT(editor.acceptHoverEvents());
+    const auto hover = [&](QEvent::Type type, int x, Qt::CursorShape shape) {
+        const QPointF point(x, 10);
+        QHoverEvent event(type, point, point, QPointF());
+        QCoreApplication::sendEvent(&editor, &event);
+        SQ_EXPECT(editor.cursor().shape() == shape);
+    };
+    hover(QEvent::HoverEnter, 75, Qt::IBeamCursor);
+    hover(QEvent::HoverMove, 20, Qt::ArrowCursor);
+    hover(QEvent::HoverMove, 40, Qt::WaitCursor);
+    hover(QEvent::HoverMove, 2, Qt::PointingHandCursor);
+    hover(QEvent::HoverMove, 75, Qt::IBeamCursor);
+    SQ_EXPECT(editor.send(SCI_GETANCHOR) == 1);
+    SQ_EXPECT(editor.send(SCI_GETCURRENTPOS) == 4);
+    SQ_EXPECT(!editor.hasActiveFocus());
 }
 
 void test_find_panel_returns_keyboard_focus_to_document()
@@ -3397,6 +3434,7 @@ int main(int argc, char** argv)
 
 
     test_handler_absent_preserves_direct_edit();
+    test_cursor_tracks_hover_without_clicks();
     test_find_panel_returns_keyboard_focus_to_document();
     test_context_menu_focus_handoff();
     test_context_menu_finds_selected_word();

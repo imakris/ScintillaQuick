@@ -8,6 +8,9 @@ import BrowserEditor 1.0
 Item {
     id: view
     property bool dark: true
+    property int exampleIndex: 0
+    property var fontFamilies: []
+    onExampleIndexChanged: example.currentIndex = exampleIndex
     readonly property color accent: dark ? "#8094b0" : "#638ceb"
     readonly property color foreground: dark ? "#e6e6e6" : "#202020"
     palette.window: dark ? "#202020" : "#e1e7ea"
@@ -28,11 +31,94 @@ Item {
     }
     Component.onCompleted: syncScrollbars()
 
+    // Keep the popup and closed control on the same Qt surface as the editor.
+    // The host can supply its own ComboBox, including its normal hover policy.
+    component EditorCombo: BrowserCombo {
+        id: control
+        dark: view.dark
+        height: 30
+        Keys.priority: Keys.AfterItem
+        property Item previousFocus
+        // A pointer press on a TabFocus combo normally leaves focus in the
+        // document. Route keys to the open list so Enter cannot edit source.
+        Connections {
+            target: control.popup
+            function onAboutToShow() {
+                control.previousFocus = view.Window.activeFocusItem
+                control.forceActiveFocus(Qt.PopupFocusReason)
+            }
+            function onClosed() {
+                if (control.previousFocus && control.previousFocus.visible)
+                    control.previousFocus.forceActiveFocus(Qt.PopupFocusReason)
+                control.previousFocus = null
+            }
+        }
+    }
+
+    Rectangle {
+        id: toolbar
+        width: parent.width
+        height: selectors.implicitHeight + 12
+        color: view.dark ? "#292929" : "#bdc0c3"
+
+        Flow {
+            id: selectors
+            x: 16
+            y: 4
+            width: Math.max(0, parent.width - 2 * x)
+            spacing: 12
+
+            Row {
+                spacing: 6
+                Label { text: qsTr("Example"); color: view.foreground; anchors.verticalCenter: parent.verticalCenter }
+                EditorCombo {
+                    id: example
+                    objectName: "sample"
+                    Accessible.name: qsTr("Example")
+                    width: 112
+                    model: ["C / C++", "Python", "JSON", "CMake", "Rust", "Plain text"]
+                    displayText: currentIndex < 0 ? qsTr("Custom") : currentText
+                    onActivated: index => {
+                        // Keep the previous selection until the browser confirms
+                        // replacement of a possibly modified document.
+                        currentIndex = view.exampleIndex
+                        document.requestExample(index)
+                    }
+                }
+            }
+            Row {
+                spacing: 6
+                Label { id: fontLabel; text: qsTr("Font"); color: view.foreground; anchors.verticalCenter: parent.verticalCenter }
+                EditorCombo {
+                    objectName: "font"
+                    Accessible.name: fontLabel.text
+                    width: Math.min(258, Math.max(90, selectors.width - fontLabel.width - 6))
+                    model: view.fontFamilies
+                    currentIndex: view.fontFamilies.indexOf(document.font.family)
+                    onActivated: index => document.chooseFont(model[index], document.font.pixelSize)
+                }
+            }
+            Row {
+                spacing: 6
+                Label { text: qsTr("Size (px)"); color: view.foreground; anchors.verticalCenter: parent.verticalCenter }
+                EditorCombo {
+                    objectName: "size"
+                    Accessible.name: qsTr("Size (px)")
+                    width: 72
+                    model: [10, 12, 13, 14, 18, 24]
+                    currentIndex: model.indexOf(document.font.pixelSize)
+                    displayText: String(document.font.pixelSize)
+                    onActivated: index => document.chooseFont(document.font.family, model[index])
+                }
+            }
+        }
+    }
+
     SourceEditor {
         id: document
         objectName: "document"
         anchors.left: parent.left
-        anchors.top: parent.top
+        anchors.top: toolbar.bottom
         anchors.right: overview.visible ? overview.left : parent.right
         anchors.bottom: horizontal.visible ? horizontal.top : parent.bottom
         onVertical_scroll_max_changed: Qt.callLater(view.syncScrollbars)
@@ -49,8 +135,8 @@ Item {
             }))
         }
         onShowContextMenu: pos => {
-            const point = mapFromGlobal(pos.x, pos.y)
-            editMenu.popup(document, point.x, point.y)
+            const point = view.mapFromGlobal(pos.x, pos.y)
+            editMenu.popup(view, point.x, point.y)
         }
     }
 
@@ -75,7 +161,7 @@ Item {
     SourcePreview {
         id: overview
         objectName: "overview"
-        anchors.top: parent.top
+        anchors.top: document.top
         anchors.right: parent.right
         anchors.bottom: document.bottom
         visible: false

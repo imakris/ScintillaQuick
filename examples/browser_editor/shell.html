@@ -16,10 +16,10 @@ h1 { margin:0 0 4px; font-size:19px; font-weight:650; letter-spacing:.2px }
 header p { margin:0; color:var(--text); font-size:14px }
 .subtitle { font-weight:400; color:var(--accent) }
 nav { display:flex; flex-wrap:wrap; gap:7px; align-items:center; padding:10px 16px; background:var(--panel-alt); color:var(--strong) }
-button,select,input { font:inherit; border:1px solid var(--border); border-radius:4px; background:var(--control); color:inherit; padding:6px 9px; accent-color:var(--accent) }
+button,input { font:inherit; border:1px solid var(--border); border-radius:4px; background:var(--control); color:inherit; padding:6px 9px; accent-color:var(--accent) }
 button { cursor:pointer } button:hover { background:var(--hover) } button:active { background:var(--pressed) }
 button:disabled { color:var(--disabled); cursor:default }
-button:focus-visible,select:focus-visible { outline:2px solid var(--accent) }
+button:focus-visible { outline:2px solid var(--accent) }
 label { display:flex; align-items:center; gap:6px }
 #workspace { position:relative; flex:1; min-height:0; background:var(--editor) }
 #screen { position:absolute; inset:0; overflow:hidden }
@@ -27,7 +27,6 @@ footer { display:flex; flex-wrap:wrap; gap:16px; padding:8px 18px; color:var(--t
 #status { position:absolute; inset:0; display:grid; place-items:center; z-index:10; background:var(--editor) }
 #status[hidden] { display:none }
 #file { display:none }
-#font { max-width:245px }
 .grow { flex:1 }
 details { position:relative } details[open] { max-height:30vh; overflow:auto }
 summary { cursor:pointer } pre { white-space:pre-wrap }
@@ -40,16 +39,13 @@ body.light { color-scheme:light; background:#e1e7ea; color:#6d6f72;
 <header><h1>ScintillaQuick <span class="subtitle">/ browser editor</span></h1>
 <p>Open a file or choose an example. Edit, search, and save it locally.</p></header>
 <nav aria-label="Editor controls">
-<label>Example <select id="sample"><option>C / C++</option><option>Python</option><option>JSON</option><option>CMake</option><option>Rust</option><option>Plain text</option><option disabled hidden>Custom</option></select></label>
 <button id="open">Open file…</button><input id="file" type="file" accept="text/*,.cpp,.h,.py,.json,.cmake,.rs,.txt,.md,.js,.vnm_log,.vnm_chat">
 <button id="save" title="Download a copy (Ctrl+S)">Download</button><button id="large">20,000 lines</button>
 <span class="grow"></span>
 <button id="undo">Undo</button><button id="redo">Redo</button>
 <button id="copy">Copy</button><button id="cut">Cut</button><button id="paste">Paste</button>
 <button id="find">Find / replace</button><button id="theme">Light theme</button>
-<label>Font <select id="font"><option>Ubuntu Sans Mono derivative vnm</option></select></label>
 <button id="openfont">Load font…</button><input id="fontfile" type="file" accept=".ttf,.otf" hidden>
-<label>Size (px) <select id="size"><option>10</option><option>12</option><option selected>13</option><option>14</option><option>18</option><option>24</option></select></label>
 <label><input id="wrap" type="checkbox">Wrap</label><button id="fold">Fold</button><button id="unfold">Unfold</button>
 </nav>
 <main id="workspace"><div id="screen"></div><div id="status" role="status">Loading editor…</div></main>
@@ -59,7 +55,7 @@ body.light { color-scheme:light; background:#e1e7ea; color:#6d6f72;
 @BOOTSTRAP@
 <script>
 const $ = id => document.getElementById(id);
-let module, current, refreshPending = false, sampleIndex = 0;
+let module, current, refreshPending = false;
 function command(request) {
     const result = JSON.parse(module.editorCommand(JSON.stringify(request)));
     if (result.error) throw new Error(result.error);
@@ -87,39 +83,31 @@ function report(error) { $('message').textContent = error.message || String(erro
 function focusEditor() { command({action:'focus'}); }
 function replaceDocument(request) {
     if (command({action:'state'}).modified && !confirm('Replace the current document? Download it first to keep your edits.')) {
-        $('sample').selectedIndex = sampleIndex;
         focusEditor();
         return;
     }
     command(request); focusEditor();
-    sampleIndex = request.action === 'sample' ? request.index : $('sample').options.length - 1;
-    $('sample').selectedIndex = sampleIndex;
 }
 function actionButton(id, request) { $(id).onclick = () => { try { command(request); focusEditor(); } catch(error) { report(error); } }; }
 async function start() {
     try {
         module = await loadQtDemo({screen:$('screen'),status:$('status'),textInput:true});
-        window.editorDemo = {command, scheduleRefresh, download};
+        window.editorDemo = {command, scheduleRefresh, download,
+            openSample: index => replaceDocument({action:'sample',index})};
         const uiFont = command({action:'uiFont'});
         const face = new FontFace('Logonomic UI',`url(data:font/ttf;base64,${uiFont.data})`);
         document.fonts.add(await face.load());
-        const fonts = command({action:'fonts'}).fonts;
-        const selectedFont = current.fontFamily;
-        $('font').replaceChildren(...fonts.map(name => new Option(name,name,name===selectedFont,name===selectedFont)));
-        $('size').value = String(current.fontPixelSize);
         $('openfont').onclick = () => $('fontfile').click();
         $('fontfile').onchange = async () => {
             try {
                 const file=$('fontfile').files[0]; if(!file) return;
                 const bytes=new Uint8Array(await file.arrayBuffer());
                 let binary=''; for(let i=0;i<bytes.length;i+=32768) binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-                const result=command({action:'loadFont',data:btoa(binary),size:Number($('size').value)});
-                $('font').replaceChildren(...result.fonts.map(name=>new Option(name,name,name===result.family,name===result.family)));
+                command({action:'loadFont',data:btoa(binary)});
                 focusEditor();
             } catch(error) { $('message').textContent=error.message; }
             $('fontfile').value='';
         };
-        $('sample').onchange = () => replaceDocument({action:'sample',index:$('sample').selectedIndex});
         $('large').onclick = () => replaceDocument({action:'large',lines:20000});
         $('open').onclick = () => $('file').click();
         $('file').onchange = async () => {
@@ -157,8 +145,6 @@ async function start() {
             const dark = !current.dark; command({action:'theme',dark});
             document.body.classList.toggle('light',!dark); $('theme').textContent = dark?'Light theme':'Dark theme'; focusEditor();
         };
-        const font = () => { command({action:'font',family:$('font').value,size:Number($('size').value)}); focusEditor(); };
-        $('font').onchange=font; $('size').onchange=font;
         $('wrap').onchange = () => { command({action:'wrap',enabled:$('wrap').checked}); focusEditor(); };
         window.addEventListener('beforeunload',event => { if(module && command({action:'state'}).modified) { event.preventDefault(); event.returnValue=''; } });
         focusEditor();

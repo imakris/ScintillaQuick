@@ -3,8 +3,8 @@
 ScintillaQuick builds as a static C++ library with Qt for WebAssembly. The
 editor, Scintilla document and undo engine, Qt Quick scene graph, find/replace
 panel, and optional Lexilla syntax companion are shared with desktop builds.
-The browser example uses HTML for its surrounding file and presentation
-controls. Qt Quick owns the editing surface, fold margin and scroll controls.
+The browser example uses HTML for its surrounding file and action buttons.
+Qt Quick owns the editing surface, fold margin, scroll controls and selectors.
 The example's JSON/Embind bridge is not part of the installed component API.
 
 ## Toolchain
@@ -63,6 +63,20 @@ directory provides the `BrowserText` target and a `browser_text.h` header.
 the host's normal syntax policy to the native editor. This opt-in hook needs
 the Syntax companion. A standalone checkout builds without a host, and the
 installed component and its dependencies are unchanged.
+
+The example, font and size selectors use Qt Quick ComboBox controls.
+Standalone builds use the Basic style. To embed an existing host control,
+set `SCINTILLAQUICK_BROWSER_COMBO_PROVIDER` to a CMake file defining
+`browser_add_combo(target)`. The function supplies `qrc:/editor/BrowserCombo.qml`,
+a ComboBox with a writable `dark` property, plus the host's resources and
+imports. The host control owns the closed hover appearance and popup delegates.
+The editor returns keyboard focus to the previous field after the list closes.
+
+The shared editor tracks pointer entry and movement independently of keyboard
+focus. The existing Scintilla margin geometry and per-margin cursor determine
+the pointer shape. Host hover handlers can still specialize individual rows.
+The browser tests inspect Qt's actual CSS cursor after moving from text to
+the line numbers and folding strip and back, including after a fold click.
 
 The matching raw-CMake configuration uses:
 

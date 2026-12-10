@@ -58,6 +58,29 @@ def validate(args):
             result["checks"].append({"name": name, "evidence": evidence})
             print("PASS", name, flush=True)
 
+        def combo(name):
+            return command("combo", name=name)
+
+        def over_combo(name):
+            control = combo(name)
+            screen = page.locator("#screen").bounding_box()
+            x, y = screen["x"] + control["x"], screen["y"] + control["y"]
+            page.mouse.move(x, y)
+            frames()
+            return x, y
+
+        def choose(name, index):
+            page.mouse.click(*over_combo(name))
+            frames()
+            assert combo(name)["down"], combo(name)
+            page.keyboard.press("Home")
+            for _ in range(index):
+                page.keyboard.press("ArrowDown")
+            assert combo(name)["highlightedIndex"] == index, combo(name)
+            page.keyboard.press("Enter")
+            frames()
+            assert not combo(name)["down"] and combo(name)["currentIndex"] == index, combo(name)
+
         try:
             assert command("state")["component"] == "ScintillaQuick C++ / Qt Quick"
             presentation = command("presentation")
@@ -70,9 +93,32 @@ def validate(args):
             assert page.evaluate("document.fonts.check('14px \"Logonomic UI\"')")
             assert "Logonomic UI" in page.locator("body").evaluate("node => getComputedStyle(node).fontFamily")
             checked("Logonomic fonts resolve in the editor, Find panel and HTML controls", presentation)
-            for index, lexer in enumerate(["cpp", "python", "json", "cmake", "rust", "null"]):
-                page.locator("#sample").select_option(index=index)
+            assert not page.locator("select").count()
+            for name in ("font", "sample", "size"):
+                over_combo(name)
+                assert combo(name)["hovered"] and not combo(name)["down"], combo(name)
+                assert command("state")["focused"]
+                page.mouse.move(10, 10)
                 frames()
+                assert not combo(name)["hovered"]
+            checked("closed Qt selectors follow hover and preserve source focus")
+            initial = text()
+            page.mouse.click(*over_combo("font"))
+            frames()
+            page.keyboard.press("ArrowUp")
+            page.keyboard.press("Escape")
+            frames()
+            assert not combo("font")["down"] and command("state")["focused"]
+            assert combo("font")["displayText"] == default_family and text() == initial
+            over_combo("size")
+            for delta, size in ((-120, 12), (120, 13)):
+                page.mouse.wheel(0, delta)
+                page.wait_for_function("s => editorDemo.command({action:'state'}).fontPixelSize === s",
+                                       arg=size, timeout=5000)
+                assert command("state")["focused"] and not combo("size")["down"]
+            checked("Escape cancels an open combo and wheel steps change the closed size control")
+            for index, lexer in enumerate(["cpp", "python", "json", "cmake", "rust", "null"]):
+                choose("sample", index)
                 value = command("text")
                 assert value["lexer"] == lexer, value
                 styles = command("styles", positions=list(range(min(value["bytes"], 160))))["styles"]
@@ -237,7 +283,7 @@ def validate(args):
                 # Scintilla's double-click interval even on fast hosts.
                 position = 11 if replace else 6
                 point = command("point", position=position)
-                page.mouse.click(box["x"] + point["x"] + 1, box["y"] + point["lineHeight"] / 2)
+                page.mouse.click(box["x"] + point["x"] + 1, box["y"] + point["y"] + point["lineHeight"] / 2)
                 page.keyboard.type("X")
                 assert text() == ("alpha beta Xgamma\n" if replace else "alpha Xbeta gamma\n")
                 page.keyboard.press("Escape")
@@ -246,7 +292,7 @@ def validate(args):
 
             load("token other\ntoken\n", "words.cpp")
             point = command("point", position=2)
-            x, y = box["x"] + point["x"], box["y"] + point["lineHeight"] / 2
+            x, y = box["x"] + point["x"], box["y"] + point["y"] + point["lineHeight"] / 2
             other = command("point", position=12)
             area = dict(x=box["x"] + other["x"], y=box["y"] + other["y"],
                         width=40, height=other["lineHeight"])
@@ -312,11 +358,12 @@ def validate(args):
             assert not command("state")["dark"]
             page.screenshot(path=str(args.output / "editor-light.png"))
             default_line_height = command("point", position=10)["lineHeight"]
-            page.locator("#size").select_option("18")
+            choose("size", 4)
             point = command("point", position=10)
             assert point["lineHeight"] > default_line_height, point
             assert command("presentation")["resolvedFontPixelSize"] == 18
-            page.locator("#size").select_option("13")
+            choose("size", 2)
+            assert text() == source and not command("state")["modified"]
             page.locator("#theme").click()
             page.set_viewport_size({"width": 960, "height": 700})
             frames()
@@ -327,23 +374,45 @@ def validate(args):
 
             font_file = Path(__file__).resolve().parents[2] / "fonts/Cousine/Cousine-Regular.ttf"
             page.locator("#fontfile").set_input_files(font_file)
-            page.wait_for_function("document.getElementById('font').value === 'Cousine'")
-            assert page.locator("#font").input_value() in command("fonts")["fonts"]
+            page.wait_for_function("editorDemo.command({action:'combo', name:'font'}).displayText === 'Cousine'")
+            assert combo("font")["displayText"] in command("fonts")["fonts"]
             page.keyboard.press("Control+End")
             page.keyboard.type("X")
             assert text() == source + "X"
             page.keyboard.press("Control+z")
             assert text() == source
-            page.locator("#font").select_option(default_family)
-            frames()
-            checked("local TrueType font loading, font selection and keyboard focus after HTML controls")
+            choose("font", command("fonts")["fonts"].index(default_family))
+            assert combo("font")["displayText"] == default_family and command("state")["focused"]
+            checked("local TrueType font loading, Qt font selection and return to source")
 
-            page.locator("#sample").select_option(index=0)
-            frames()
+            choose("sample", 0)
             sample = text().encode("utf-8")
             before = command("point", position=len(sample))
             box = page.locator("#screen").bounding_box()
             code_x = box["x"] + command("point", position=0)["x"]
+            # Read the real CSS cursor set by Qt's WebAssembly platform.
+            window = page.locator(".qt-window").first
+            row = command("point", position=sample.index(b"int main"))
+            row_y = box["y"] + row["y"] + row["lineHeight"] / 2
+            def expect_cursor(x, expected):
+                page.mouse.move(x, row_y)
+                frames()
+                cursor = window.evaluate("el => getComputedStyle(el).cursor")
+                assert cursor == expected, (x, cursor, expected)
+
+            expect_cursor(code_x + 90, "text")
+            page.mouse.click(code_x + 90, row_y)
+            saved = command("state")
+            expect_cursor(code_x - 25, "default")
+            expect_cursor(code_x - 9, "default")
+            expect_cursor(code_x + 90, "text")
+            after = command("state")
+            assert all(after[key] == saved[key] for key in ("anchor", "caret", "revision", "focused"))
+            page.mouse.click(code_x - 9, row_y)
+            expect_cursor(code_x + 90, "text")
+            page.mouse.click(code_x - 9, row_y)
+            expect_cursor(code_x + 90, "text")
+            checked("hover changes cursor between numbers, fold markers and source before and after clicks")
             # A stale frame can report correct line positions while still
             # displaying the old marker and text. Check both painted regions.
             for header in (b"int main()", b"for (int"):
@@ -381,7 +450,7 @@ def validate(args):
                     const state = editorDemo.command({action:'state'});
                     const box = document.getElementById('screen');
                     return (state.width < box.clientWidth) === vertical &&
-                           (state.height < box.clientHeight) === horizontal &&
+                           (state.top + state.height < box.clientHeight) === horizontal &&
                            (state.verticalMax > 0) === vertical &&
                            (state.horizontalMax > 0) === horizontal;
                 }""", arg=[vertical, horizontal], timeout=5000)
@@ -396,7 +465,7 @@ def validate(args):
             expanded = page.screenshot(clip=edge)
             point = command("point", position=0)
             for opening in (False, True):
-                page.mouse.click(box["x"] + point["x"] - 9, box["y"] + point["lineHeight"] / 2)
+                page.mouse.click(box["x"] + point["x"] - 9, box["y"] + point["y"] + point["lineHeight"] / 2)
                 frames()
                 assert command("state")["firstVisibleLine"] == 0
                 assert (page.screenshot(clip=edge) == expanded) == opening
@@ -405,7 +474,7 @@ def validate(args):
             load("x" * 10000 + "\n" + "line\n" * 200)
             wait_for_bars(True, True)
             state = command("state")
-            bottom = box["y"] + (state["height"] + box["height"]) / 2
+            bottom = box["y"] + (state["top"] + state["height"] + box["height"]) / 2
             page.mouse.move(box["x"] + 6, bottom)
             page.mouse.down()
             page.mouse.move(box["x"] + state["width"] / 2, bottom, steps=10)
@@ -443,7 +512,7 @@ def validate(args):
                                    arg=dragged)
             state = command("state")
             assert (state["anchor"], state["caret"], state["modified"]) == (9, 2, False), state
-            page.mouse.click(preview_x, box["y"] + 40, button="right")
+            page.mouse.click(preview_x, box["y"] + state["top"] + 40, button="right")
             frames()
             assert command("state")["firstVisibleLine"] == state["firstVisibleLine"]
             page.keyboard.press("Escape")
@@ -472,12 +541,13 @@ def validate(args):
             timings["method"] = "Playwright keyboard IPC plus two animation frames; not physical display latency"
             result["performance"] = timings
             checked("20,000-line document edits and renders", timings)
-            page.locator("#sample").select_option(index=0)
-            frames()
+            page.keyboard.press("Control+z")
+            choose("sample", 0)
             page.screenshot(path=str(args.output / "editor-dark.png"))
 
             assert not result["errors"], result["errors"]
             assert not [entry for entry in result["console"] if entry["type"] == "error"], result["console"]
+            assert not [entry for entry in result["console"] if "Binding loop" in entry["text"]]
             if args.offline:
                 assert not [url for url in result["requests"] if url.startswith(("http:", "https:", "ws:", "wss:"))]
                 checked("offline single HTML has no external runtime requests")

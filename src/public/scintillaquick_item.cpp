@@ -24,6 +24,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QHoverEvent>
 #include <QInputMethod>
 #include <QMetaMethod>
 #include <QMetaType>
@@ -482,6 +483,7 @@ ScintillaQuick_item::ScintillaQuick_item(QQuickItem* parent)
     m_find_panel_font = QGuiApplication::font();
 
     setAcceptedMouseButtons(Qt::AllButtons);
+    setAcceptHoverEvents(true);
     setAcceptTouchEvents(true);
     setFlag(QQuickItem::ItemAcceptsInputMethod, true);
     setFlag(QQuickItem::ItemIsFocusScope, true);
@@ -1418,6 +1420,13 @@ bool ScintillaQuick_item::event(QEvent* event)
             0);
         event->setAccepted(!edit_handler_event_should_be_ignored(event->type()));
         return true;
+    }
+
+    if (event->type() == QEvent::HoverEnter || event->type() == QEvent::HoverMove) {
+        // Set the ordinary margin/text cursor before dispatch. A host's
+        // hover handler can still choose a hand for actionable margin rows.
+        update_margin_text_cursor(static_cast<QHoverEvent*>(event)->position(), false);
+        return QQuickItem::event(event);
     }
 
     // Events drive m_core directly, bypassing send(); the batch coalesces
