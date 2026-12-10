@@ -4,7 +4,7 @@ ScintillaQuick builds as a static C++ library with Qt for WebAssembly. The
 editor, Scintilla document and undo engine, Qt Quick scene graph, find/replace
 panel, and optional Lexilla syntax companion are shared with desktop builds.
 The browser example uses HTML for its surrounding file and presentation
-controls; its editing surface is `ScintillaQuick_item`, not a JavaScript editor.
+controls. Qt Quick owns the editing surface, fold margin and scroll controls.
 The example's JSON/Embind bridge is not part of the installed component API.
 
 ## Toolchain
@@ -46,6 +46,13 @@ sh "$QT_WASM/bin/qt-cmake" -S . -B build-wasm -G Ninja \
   -DSCINTILLAQUICK_BUILD_TESTS=OFF
 cmake --build build-wasm --parallel
 ```
+
+The demo requires Qt Quick Controls 2 with the Basic style. The component
+library itself has no new dependency. By default the demo uses Qt's stock
+horizontal ScrollBar and the supplied `BasicScrollBar.qml` adapter. To bundle
+the same horizontal control as Logonomic from a Framework checkout, add
+`-DSCINTILLAQUICK_BROWSER_SCROLLBAR_QML="$FRAMEWORK/qml/text/EditorScrollBar.qml"`
+at configure time. The file is embedded as a Qt resource.
 
 The matching raw-CMake configuration uses:
 
@@ -132,6 +139,22 @@ Reference source snapshots:
 The startup examples use characters covered by the bundled font. CJK is not
 bundled; load an appropriate local font for it. The Unicode content and
 composition tests still exercise Japanese characters and emoji.
+
+### Native scrolling and folding
+
+Open a long source file or choose **20,000 lines**. The right edge uses
+`ScintillaQuick_source_preview`, the same C++ item that Logonomic uses.
+Click or drag to center a source line, or use the wheel over the preview.
+Right-click to switch between **Detailed view** and **Compact view**.
+Scintilla maps document lines to display rows so that folded and wrapped
+lines land in the right place. Navigation preserves the caret and selection.
+The preview disappears when the document fits. The horizontal control appears
+when needed and disappears when wrapping is on.
+
+Click the minus or plus beside a fold header to collapse or reopen it.
+Scintilla handles automatic clicks internally. The shared Qt Quick item
+refreshes both the cached rows and the markers after that click. The preview
+also tracks scroll range changes when the first visible row stays fixed.
 
 ### Minimal editor and core-only comparison
 
@@ -242,7 +265,8 @@ python3 tools/wasm/validate_editor.py \
 
 The runner checks actual keyboard and mouse events against C++ document text,
 all five syntax companions, selection, clipboard, undo/redo, native find and
-replace, file upload/download, line endings, folding, wrapping, scrolling,
+replace, file upload/download, line endings, painted fold markers and rows
+after actual margin clicks, wrapping, scrollbar drags, wheel navigation,
 font size, resizing, high DPI and a 20,000-line document. It records browser
 console messages, exact assertions, requests, screenshots and timings. Its
 timings include automation and software rendering and are not a physical
@@ -269,11 +293,11 @@ cross-compiling; they are not silently run as host executables.
 
 ## Footprint methodology
 
-Use a minimal C++ `QQuickWindow` application with the same Qt kit, font, Release
-flags and plugin selection for the baseline. Compare it with the same editor
-demo built without syntax, with selected syntax, and with `ALL` lexers. The
-merge demo adds its native toolbar and required Qt Quick Controls modules, so
-its difference includes that real UI dependency as well as diff/merge code.
+Use a minimal C++ application with the same Qt kit, fonts, Release flags,
+Qt Quick Controls Basic style and plugin selection for the baseline. Compare
+it with the same editor demo built without syntax, with selected syntax, and
+with `ALL` lexers. A bare `QQuickWindow` baseline would also count the cost of
+the controls and style as part of the editor.
 
 ```sh
 python3 tools/wasm/measure_wasm.py \

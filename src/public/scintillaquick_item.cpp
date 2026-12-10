@@ -1765,10 +1765,17 @@ void ScintillaQuick_item::mousePressEvent(QMouseEvent * event)
     }
 
     if (event->button() == Qt::LeftButton) {
+        // Scintilla consumes automatic fold clicks without a MarginClick
+        // notification. Refresh the cached rows and markers even when the
+        // scroll position stays fixed. Ordinary clicks only need overlays.
+        const int margin = FlagSet(m_core->foldAutomatic, AutomaticFold::Click)
+            ? m_core->vs.MarginFromLocation(pos) : -1;
+        const bool fold_click = margin >= 0 && m_core->vs.ms[margin].sensitive &&
+            m_core->vs.ms[margin].ShowsFolding();
         m_core->ButtonDownWithModifiers(pos, m_elapsed_timer.elapsed(), ModifiersOfMouse());
 
         cursorChangedUpdateMarker();
-        request_scene_graph_update(false, false, false);
+        request_scene_graph_update(fold_click, fold_click, false);
     }
 
     if (event->button() == Qt::RightButton) {

@@ -230,7 +230,7 @@ def validate(args):
             page.locator("#theme").click()
             page.set_viewport_size({"width": 960, "height": 700})
             frames()
-            assert command("state")["width"] < 960
+            assert command("state")["width"] == 960
             page.set_viewport_size({"width": 1280, "height": 900})
             frames()
             checked("light/dark themes, font size and responsive window resizing")
@@ -250,7 +250,32 @@ def validate(args):
 
             page.locator("#sample").select_option(index=0)
             frames()
-            before = command("point", position=len(text().encode("utf-8")))
+            sample = text().encode("utf-8")
+            before = command("point", position=len(sample))
+            box = page.locator("#screen").bounding_box()
+            code_x = box["x"] + command("point", position=0)["x"]
+            # A stale frame can report correct line positions while still
+            # displaying the old marker and text. Check both painted regions.
+            for header in (b"int main()", b"for (int"):
+                point = command("point", position=sample.index(header))
+                top, height = box["y"] + point["y"], point["lineHeight"]
+                marker = dict(x=code_x - 16, y=top, width=15, height=height)
+                body = dict(x=code_x + 1, y=top + height, width=360, height=height)
+                minus = page.screenshot(clip=marker)
+                expanded = page.screenshot(clip=body)
+                page.mouse.click(code_x - 9, top + height / 2)
+                frames()
+                assert command("point", position=len(sample))["y"] < before["y"], header
+                assert page.screenshot(clip=marker) != minus, ("stale minus", header)
+                assert page.screenshot(clip=body) != expanded, ("stale expanded text", header)
+                page.mouse.click(code_x - 9, top + height / 2)
+                frames()
+                assert command("point", position=len(sample))["y"] == before["y"], header
+                assert page.screenshot(clip=marker) == minus, ("stale plus", header)
+                assert page.screenshot(clip=body) == expanded, ("stale collapsed text", header)
+                assert text().encode("utf-8") == sample and not command("state")["modified"]
+            checked("outer and nested gutter clicks repaint plus/minus markers and source rows")
+
             page.locator("#fold").click()
             frames()
             after = command("point", position=len(text().encode("utf-8")))
@@ -259,20 +284,82 @@ def validate(args):
             frames()
             checked("lexer folding and unfolding change displayed rows")
 
-            load("x" * 10000 + "\n" + "line\n" * 200)
-            command("scroll", vertical=0, horizontal=1000)
-            frames()
-            assert command("state")["xOffset"] > 0
-            command("scroll", vertical=0, horizontal=0)
+            # Qt coalesces range notifications outside the resize callback.
+            # Wait for the actual geometry rather than a fixed number of frames.
+            def wait_for_bars(vertical, horizontal):
+                page.wait_for_function("""([vertical, horizontal]) => {
+                    const state = editorDemo.command({action:'state'});
+                    const box = document.getElementById('screen');
+                    return (state.width < box.clientWidth) === vertical &&
+                           (state.height < box.clientHeight) === horizontal &&
+                           (state.verticalMax > 0) === vertical &&
+                           (state.horizontalMax > 0) === horizontal;
+                }""", arg=[vertical, horizontal], timeout=5000)
+
             box = page.locator("#screen").bounding_box()
+            assert page.locator("input[type=range]").count() == 0
+            load("int outer() {\n" + "    work();\n" * 32 + "}\n" + "// after\n" * 90, "outer.cpp")
+            wait_for_bars(True, False)
+            # The right edge of the preview contains the viewport highlight
+            # but no source glyphs. Its height must follow the hidden lines.
+            edge = dict(x=box["x"] + box["width"] - 4, y=box["y"], width=3, height=box["height"])
+            expanded = page.screenshot(clip=edge)
+            point = command("point", position=0)
+            for opening in (False, True):
+                page.mouse.click(box["x"] + point["x"] - 9, box["y"] + point["lineHeight"] / 2)
+                frames()
+                assert command("state")["firstVisibleLine"] == 0
+                assert (page.screenshot(clip=edge) == expanded) == opening
+            checked("folding updates the preview even with a stationary top row")
+
+            load("x" * 10000 + "\n" + "line\n" * 200)
+            wait_for_bars(True, True)
+            state = command("state")
+            bottom = box["y"] + (state["height"] + box["height"]) / 2
+            page.mouse.move(box["x"] + 6, bottom)
+            page.mouse.down()
+            page.mouse.move(box["x"] + state["width"] / 2, bottom, steps=10)
+            page.mouse.up()
+            frames()
+            assert command("state")["xOffset"] > 100
+            page.locator("#wrap").check()
+            wait_for_bars(True, False)
+            state = command("state")
+            assert state["xOffset"] == 0, state
+            page.locator("#wrap").uncheck()
+            wait_for_bars(True, True)
             page.mouse.move(box["x"] + 400, box["y"] + 200)
             page.mouse.wheel(0, 800)
             page.wait_for_function("editorDemo.command({action:'state'}).firstVisibleLine > 0")
-            page.locator("#wrap").check()
+            checked("native horizontal drag, wheel and wrapping on a 10,000-character line")
+
+            load("line of text\n" * 900)
+            command("select", anchor=9, caret=2)
+            wait_for_bars(True, False)
+            state = command("state")
+            preview_x = box["x"] + (state["width"] + box["width"]) / 2
+            page.mouse.click(preview_x, box["y"] + box["height"] * .4)
             frames()
-            assert command("state")["xOffset"] == 0
-            page.locator("#wrap").uncheck()
-            checked("very long line, horizontal scroll, wheel scroll and wrapping")
+            clicked = command("state")["firstVisibleLine"]
+            assert 0 < clicked < state["verticalMax"]
+            page.mouse.down()
+            page.mouse.move(preview_x, box["y"] + box["height"] * .7, steps=10)
+            page.mouse.up()
+            frames()
+            dragged = command("state")["firstVisibleLine"]
+            assert dragged > clicked
+            page.mouse.wheel(0, -400)
+            page.wait_for_function("row => editorDemo.command({action:'state'}).firstVisibleLine < row",
+                                   arg=dragged)
+            state = command("state")
+            assert (state["anchor"], state["caret"], state["modified"]) == (9, 2, False), state
+            page.mouse.click(preview_x, box["y"] + 40, button="right")
+            frames()
+            assert command("state")["firstVisibleLine"] == state["firstVisibleLine"]
+            page.keyboard.press("Escape")
+            load("short")
+            wait_for_bars(False, False)
+            checked("source preview click, drag, wheel, right-click, selection retention and auto-hide")
 
             timings = {}
             started = time.monotonic()

@@ -795,7 +795,9 @@ bool ScintillaQuick_core::ModifyScrollBars(Sci::Line nMax, Sci::Line nPage)
     }
 
     int h_new_page = GetTextRectangle().Width();
-    int h_new_max  = (scrollWidth > h_new_page) ? scrollWidth - h_new_page : 0;
+    // Scintilla retains the measured line width while wrapping, but disables
+    // horizontal scrolling. Expose the range the view can actually traverse.
+    int h_new_max  = !Wrapping() && scrollWidth > h_new_page ? scrollWidth - h_new_page : 0;
     if (m_h_max != h_new_max || m_h_page != h_new_page) {
         m_h_max  = h_new_max;
         m_h_page = h_new_page;

@@ -2886,6 +2886,15 @@ void test_horizontal_scroll_range_tracks_viewport()
     editor.capture();
     SQ_EXPECT(editor.send(SCI_GETSCROLLWIDTH) == long_width);
 
+    editor.scrollVertical(0);
+    editor.send(SCI_SETWRAPMODE, SC_WRAP_WORD);
+    editor.capture();
+    SQ_EXPECT(editor.horizontal_scroll_max() == 0);
+    SQ_EXPECT(editor.horizontal_scroll_value() == 0);
+    editor.send(SCI_SETWRAPMODE, SC_WRAP_NONE);
+    editor.capture();
+    SQ_EXPECT(editor.horizontal_scroll_max() > 0);
+
     editor.setWidth(long_width + 200);
     editor.capture();
     SQ_EXPECT(editor.horizontal_scroll_max() == 0);

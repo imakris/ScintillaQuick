@@ -789,6 +789,8 @@ void ScintillaQuick_source_preview::set_editor(ScintillaQuick_item* editor)
                 this, &ScintillaQuick_source_preview::refresh_style),
             connect(editor, &ScintillaQuick_item::vertical_scroll_value_changed,
                 this, &ScintillaQuick_source_preview::update_viewport),
+            connect(editor, &ScintillaQuick_item::vertical_scroll_max_changed,
+                this, &ScintillaQuick_source_preview::update_viewport),
             connect(editor, &ScintillaQuick_item::vertical_scroll_page_changed,
                 this, &ScintillaQuick_source_preview::update_viewport),
             connect(editor, &ScintillaQuick_item::updateUi,

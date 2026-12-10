@@ -13,6 +13,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QQuickWindow>
 #include <QTextLayout>
@@ -2618,6 +2619,8 @@ static bool test_marker_fold_part()
     f.editor.send(SCI_SETMARGINTYPEN, 2, SC_MARGIN_SYMBOL);
     f.editor.send(SCI_SETMARGINMASKN, 2, SC_MASK_FOLDERS);
     f.editor.send(SCI_SETMARGINWIDTHN, 2, 16);
+    f.editor.send(SCI_SETMARGINSENSITIVEN, 2, 1);
+    f.editor.send(SCI_SETAUTOMATICFOLD, SC_AUTOMATICFOLD_CLICK);
 
     // Configure fold markers as box style
     f.editor.send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDEROPEN, SC_MARK_BOXMINUS);
@@ -2641,7 +2644,7 @@ static bool test_marker_fold_part()
     f.editor.send(SCI_GOTOPOS, f.editor.send(SCI_POSITIONFROMLINE, 1));
     f.pump();
 
-    Render_frame frame = f.capture();
+    Render_frame frame = f.capture_cached();
     dump_frame_summary(id, frame);
 
     bool ok = true;
@@ -2666,6 +2669,33 @@ static bool test_marker_fold_part()
 
     ok &= check_no_overlapping_runs(frame, id);
     ok &= check_visual_lines_no_vertical_overlap(frame, id);
+
+    // Scintilla handles automatic clicks internally. Read the cached Qt Quick
+    // frame after the click, since a direct capture would conceal a stale view.
+    // Finish styling first, so StyleNeeded cannot trigger an incidental repaint.
+    f.editor.send(SCI_STARTSTYLING, 0);
+    f.editor.send(SCI_SETSTYLING, f.editor.send(SCI_GETLENGTH), 0);
+    f.pump();
+    frame = f.capture_cached();
+    for (const int expected_marker : {SC_MARK_BOXPLUS, SC_MARK_BOXMINUS}) {
+        const auto header = std::find_if(frame.marker_primitives.begin(), frame.marker_primitives.end(),
+            [](const Marker_primitive& marker) { return marker.document_line == 0; });
+        if (!check(header != frame.marker_primitives.end(), id, "fold header marker must be visible"))
+            return false;
+        const QPointF point = header->rect.center();
+        QMouseEvent press(QEvent::MouseButtonPress, point, point, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, point, point, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&f.editor, &press);
+        QCoreApplication::sendEvent(&f.editor, &release);
+        frame = f.capture_cached();
+        const bool expanded = expected_marker == SC_MARK_BOXMINUS;
+        ok &= check(f.editor.send(SCI_GETFOLDEXPANDED, 0) == expanded, id, "fold click must toggle the model");
+        ok &= check((find_visual_line(frame, 1) != nullptr) == expanded, id, "cached rows must follow the fold");
+        ok &= check(std::any_of(frame.marker_primitives.begin(), frame.marker_primitives.end(),
+            [expected_marker](const Marker_primitive& marker) {
+                return marker.document_line == 0 && marker.marker_type == expected_marker;
+            }), id, "cached plus/minus marker must follow the fold");
+    }
     return ok;
 }
 

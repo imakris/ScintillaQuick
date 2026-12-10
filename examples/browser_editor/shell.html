@@ -21,16 +21,13 @@ button { cursor:pointer } button:hover { background:var(--hover) } button:active
 button:disabled { color:var(--disabled); cursor:default }
 button:focus-visible,select:focus-visible { outline:2px solid var(--accent) }
 label { display:flex; align-items:center; gap:6px }
-input[type=range] { width:110px; padding:0 }
-#workspace { position:relative; flex:1; min-height:0; display:grid; grid-template-columns:1fr 16px; grid-template-rows:1fr 16px; background:var(--editor) }
-#screen { min-width:0; min-height:0; position:relative; overflow:hidden }
-#vscroll { width:16px; height:100%; margin:0; padding:0; writing-mode:vertical-lr; direction:ltr }
-#hscroll { width:100%; height:16px; margin:0; padding:0; grid-row:2 }
+#workspace { position:relative; flex:1; min-height:0; background:var(--editor) }
+#screen { position:absolute; inset:0; overflow:hidden }
 footer { display:flex; flex-wrap:wrap; gap:16px; padding:8px 18px; color:var(--text); background:var(--panel); font-size:14px }
 #status { position:absolute; inset:0; display:grid; place-items:center; z-index:10; background:var(--editor) }
 #status[hidden] { display:none }
 #file { display:none }
-#font { max-width:210px }
+#font { max-width:245px }
 .grow { flex:1 }
 details { position:relative } details[open] { max-height:30vh; overflow:auto }
 summary { cursor:pointer } pre { white-space:pre-wrap }
@@ -55,8 +52,7 @@ body.light { color-scheme:light; background:#e1e7ea; color:#6d6f72;
 <label>Size (px) <select id="size"><option>10</option><option>12</option><option selected>13</option><option>14</option><option>18</option><option>24</option></select></label>
 <label><input id="wrap" type="checkbox">Wrap</label><button id="fold">Fold</button><button id="unfold">Unfold</button>
 </nav>
-<main id="workspace"><div id="screen"></div><input id="vscroll" type="range" min="0" max="0" value="0" aria-label="Vertical scroll">
-<input id="hscroll" type="range" min="0" max="0" value="0" aria-label="Horizontal scroll"><div id="status" role="status">Loading editor…</div></main>
+<main id="workspace"><div id="screen"></div><div id="status" role="status">Loading editor…</div></main>
 <footer><span id="document">Starting…</span><span id="message" role="status">Ctrl+F find · Ctrl+H replace · Ctrl+Z undo · Ctrl+Y redo</span>
 <details><summary>About / licenses</summary><p>Ubuntu Sans Mono derivative vnm and Roboto Condensed match Logonomic's code and interface fonts. Load a local TTF or OTF for scripts outside the bundled fonts' coverage, including CJK. Files stay on this device. The editor uses ScintillaQuick and Lexilla.</p><pre>@NOTICES@</pre></details></footer>
 <noscript>Enable JavaScript to run this editor.</noscript>
@@ -70,8 +66,6 @@ function command(request) {
     current = result;
     $('document').textContent = `${result.filename} · ${result.lines.toLocaleString()} lines · ${result.bytes.toLocaleString()} UTF-8 bytes · ${result.lexer || 'plain text'}`;
     $('undo').disabled = !result.canUndo; $('redo').disabled = !result.canRedo;
-    $('vscroll').max = result.verticalMax; $('vscroll').value = result.firstVisibleLine;
-    $('hscroll').max = result.horizontalMax; $('hscroll').value = result.xOffset;
     return result;
 }
 function report(error) { $('message').textContent = error.message || String(error); console.error(error); }
@@ -139,7 +133,6 @@ async function start() {
         const font = () => { command({action:'font',family:$('font').value,size:Number($('size').value)}); focusEditor(); };
         $('font').onchange=font; $('size').onchange=font;
         $('wrap').onchange = () => { command({action:'wrap',enabled:$('wrap').checked}); focusEditor(); };
-        for (const id of ['vscroll','hscroll']) $(id).oninput = () => command({action:'scroll',vertical:Number($('vscroll').value),horizontal:Number($('hscroll').value)});
         // Poll small view metadata only. Document contents are read on demand.
         setInterval(() => { if (!document.hidden) command({action:'state'}); },200);
         window.addEventListener('beforeunload',event => { if(module && command({action:'state'}).modified) { event.preventDefault(); event.returnValue=''; } });

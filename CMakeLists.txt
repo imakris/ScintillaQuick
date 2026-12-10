@@ -279,12 +279,25 @@ if(SCINTILLAQUICK_BUILD_SYNTAX)
 endif()
 
 if(SCINTILLAQUICK_BUILD_BROWSER_DEMO)
+    find_package(Qt6 ${scintillaquick_qt6_minimum_version} REQUIRED COMPONENTS QuickControls2)
     qt_add_executable(scintillaquick_browser_editor
         examples/browser_editor/main.cpp)
-    target_include_directories(scintillaquick_browser_editor PRIVATE
-        ${scintillaquick_example_common_include_dir})
     target_link_libraries(scintillaquick_browser_editor PRIVATE
-        ScintillaQuick::ScintillaQuick Qt6::Quick)
+        ScintillaQuick::ScintillaQuick Qt6::Quick Qt6::Qml Qt6::QuickControls2)
+    # Hosts can supply their existing horizontal Qt Quick control directly.
+    # Standalone builds use Qt's Basic ScrollBar. Both use the same C++ preview.
+    set(SCINTILLAQUICK_BROWSER_SCROLLBAR_QML "" CACHE FILEPATH
+        "Optional host EditorScrollBar.qml for the demo's horizontal scrollbar")
+    set(demo_scrollbar "${SCINTILLAQUICK_BROWSER_SCROLLBAR_QML}")
+    if(NOT demo_scrollbar)
+        set(demo_scrollbar "${CMAKE_CURRENT_SOURCE_DIR}/examples/browser_editor/BasicScrollBar.qml")
+    elseif(NOT EXISTS "${demo_scrollbar}")
+        message(FATAL_ERROR "Cannot find SCINTILLAQUICK_BROWSER_SCROLLBAR_QML: ${demo_scrollbar}")
+    endif()
+    set_source_files_properties("${demo_scrollbar}" PROPERTIES QT_RESOURCE_ALIAS "EditorScrollBar.qml")
+    set_source_files_properties(examples/browser_editor/EditorView.qml PROPERTIES QT_RESOURCE_ALIAS "EditorView.qml")
+    qt_add_resources(scintillaquick_browser_editor demo_view PREFIX "/editor"
+        FILES examples/browser_editor/EditorView.qml "${demo_scrollbar}")
     if(SCINTILLAQUICK_BUILD_SYNTAX)
         target_link_libraries(scintillaquick_browser_editor PRIVATE ScintillaQuick::Syntax)
         target_compile_definitions(scintillaquick_browser_editor PRIVATE
@@ -297,6 +310,11 @@ if(SCINTILLAQUICK_BUILD_BROWSER_DEMO)
             fonts/Logonomic/UbuntuSansMonoDerivativeVnm-Regular.ttf
             fonts/Logonomic/RobotoCondensed-Regular.ttf)
     if(EMSCRIPTEN)
+        # Only the Basic style is used. Auto-scanning generic Controls imports
+        # otherwise brings in every optional platform style.
+        set_target_properties(scintillaquick_browser_editor PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+        target_link_libraries(scintillaquick_browser_editor PRIVATE
+            Qt6::qtquick2plugin Qt6::qtquickcontrols2plugin Qt6::qtquickcontrols2basicstyleplugin)
         # These text-only examples do not decode images. Keep application
         # plugin selection out of the embeddable component target.
         qt_import_plugins(scintillaquick_browser_editor

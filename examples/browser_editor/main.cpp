@@ -2,10 +2,10 @@
 // Licensed under the BSD 2-Clause License, see LICENSE file for details.
 
 #include <scintillaquick/scintillaquick_item.h>
+#include <scintillaquick/scintillaquick_source_preview.h>
 #ifdef SCINTILLAQUICK_DEMO_SYNTAX
 #include <scintillaquick/scintillaquick_syntax.h>
 #endif
-#include "scintillaquick_window_binding.h"
 
 #include <QFontDatabase>
 #include <QFontInfo>
@@ -16,8 +16,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QQuickWindow>
-#include <QTimer>
+#include <QQuickView>
+#include <QQuickStyle>
 #include <algorithm>
 
 #ifdef Q_OS_WASM
@@ -27,6 +27,7 @@
 namespace {
 
 ScintillaQuick_item* editor = nullptr;
+ScintillaQuick_source_preview* overview = nullptr;
 QString filename = QStringLiteral("hello.cpp");
 bool dark = true;
 QString mono_family;
@@ -143,6 +144,7 @@ void apply_presentation()
     scintillaquick::configure_default_syntax(*editor, filename, dark);
     editor->send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>("fold"), reinterpret_cast<sptr_t>("1"));
 #endif
+    overview->refresh_style();
 }
 
 QJsonObject state(bool include_text = false)
@@ -217,6 +219,8 @@ std::string command(const std::string& json)
         editor->forceActiveFocus();
     } else if (action == "theme") {
         dark = input.value("dark").toBool();
+        editor->parentItem()->setProperty("dark", dark);
+        editor->window()->setColor(QColor(dark ? "#1f1f1f" : "#ffffff"));
         apply_presentation();
     } else if (action == "font") {
         editor->setProperty("font", pixel_font(input.value("family").toString(mono_family),
@@ -283,9 +287,6 @@ std::string command(const std::string& json)
         extra["x"] = static_cast<int>(editor->send(SCI_POINTXFROMPOSITION, 0, position));
         extra["y"] = static_cast<int>(editor->send(SCI_POINTYFROMPOSITION, 0, position));
         extra["lineHeight"] = static_cast<int>(editor->send(SCI_TEXTHEIGHT, 0));
-    } else if (action == "scroll") {
-        editor->scrollVertical(input.value("vertical").toInt());
-        editor->scrollHorizontal(input.value("horizontal").toInt());
     } else if (action == "fold") {
         editor->send(SCI_FOLDALL, input.value("expanded").toBool() ? SC_FOLDACTION_EXPAND : SC_FOLDACTION_CONTRACT);
     } else if (action == "findPanel") {
@@ -331,13 +332,30 @@ int main(int argc, char** argv)
     mono_family = register_font(mono_font_resource);
     ui_family = register_font(ui_font_resource);
     app.setFont(pixel_font(ui_family, ui_pixel_size));
-    QQuickWindow window;
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    qmlRegisterType<ScintillaQuick_item>("BrowserEditor", 1, 0, "SourceEditor");
+    qmlRegisterType<ScintillaQuick_source_preview>("BrowserEditor", 1, 0, "SourcePreview");
+    QQuickView window;
+    window.setResizeMode(QQuickView::SizeRootObjectToView);
     window.setTitle(QStringLiteral("ScintillaQuick Browser Editor"));
     window.resize(1100, 720);
     window.setColor(QColor("#1f1f1f"));
-    ScintillaQuick_item item;
-    editor = &item;
-    scintillaquick::examples::bind_item_to_window(item, window);
+    window.setSource(QUrl(QStringLiteral("qrc:/editor/EditorView.qml")));
+    if (!window.rootObject()) return 1;
+    editor = window.rootObject()->findChild<ScintillaQuick_item*>("document");
+    overview = window.rootObject()->findChild<ScintillaQuick_source_preview*>("overview");
+    if (!editor || !overview) qFatal("Editor view is incomplete");
+    QObject::connect(overview, &ScintillaQuick_source_preview::line_requested, editor, [](int line) {
+        // The preview reports one-based document lines. Scintilla scrolls in
+        // display rows, which differ when text wraps or a block is folded.
+        if (line < 1 || line > editor->send(SCI_GETLINECOUNT)) return;
+        const auto row = editor->send(SCI_VISIBLEFROMDOCLINE, line - 1);
+        const auto page = std::max<sptr_t>(1, editor->send(SCI_LINESONSCREEN));
+        editor->scrollVertical(static_cast<int>(std::clamp<sptr_t>(
+            row - page / 2, 0, editor->vertical_scroll_max())));
+        editor->forceActiveFocus();
+    });
+    auto& item = *editor;
     item.setProperty("font", pixel_font(mono_family, editor_pixel_size, true));
     item.send(SCI_SETCODEPAGE, SC_CP_UTF8);
     item.send(SCI_SETTABWIDTH, 4);
